@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.IdentityModel.Tokens;
 using OpenIddict.Abstractions;
@@ -23,7 +25,7 @@ internal static class ProfileClaims
             identity.AddClaim(ClaimTypes.Name, user.DisplayName);
         }
         if (requested.Contains(Scopes.Email))
-            identity.AddClaim(ClaimTypes.Email, string.IsNullOrEmpty(user.Email) ? user.Username + "@localhost" : user.Email);
+            identity.AddClaim(ClaimTypes.Email, string.IsNullOrWhiteSpace(user.Email) ? SynthesizeLocalEmail(user.Subject) : user.Email);
         if (requested.Contains(Scopes.Profile))
         {
             identity.AddClaim(ClaimTypes.WindowsAccountName, user.AccountName);
@@ -35,5 +37,16 @@ internal static class ProfileClaims
             foreach (string group in user.Groups.Distinct(StringComparer.Ordinal))
                 if (groupPatterns.Any(pattern => pattern.IsMatch(group))) identity.AddClaim(ClaimTypes.Role, group);
         return identity;
+    }
+
+    internal static string SynthesizeLocalEmail(string subject)
+    {
+        string trimmed = subject.Trim();
+        bool safeLocalPart = trimmed.Length > 0
+            && trimmed.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+        string localPart = safeLocalPart
+            ? trimmed
+            : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(trimmed)));
+        return localPart + "@localhost";
     }
 }

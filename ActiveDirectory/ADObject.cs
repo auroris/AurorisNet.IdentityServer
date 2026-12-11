@@ -55,6 +55,13 @@ namespace ActiveDirectory
             }
         }
 
+        /// <summary>Populates a cached property directly for unit testing without an Active Directory connection.</summary>
+        internal void SetCachedProperty(string propertyName, params object?[] values)
+        {
+            _cache ??= new Dictionary<string, List<object?>>(StringComparer.OrdinalIgnoreCase);
+            _cache[propertyName] = new List<object?>(values);
+        }
+
         /// <summary>
         /// Returns the underlying <see cref="DirectoryEntry"/>.
         /// Throws <see cref="InvalidOperationException"/> if the object is not yet bound —
@@ -140,9 +147,9 @@ namespace ActiveDirectory
             if (string.IsNullOrEmpty(ldap))
                 throw new ArgumentNullException(nameof(ldap));
 
-            if (ldap.Contains("LDAP://"))
+            if (ldap.StartsWith("LDAP://", StringComparison.OrdinalIgnoreCase))
             {
-                adobject = new DirectoryEntry(ldap);
+                adobject = new DirectoryEntry("LDAP://" + ldap.Substring(7));
             }
             else
             {
@@ -301,8 +308,8 @@ namespace ActiveDirectory
         }
 
         /// <summary>
-        /// Same as <see cref="Groups"/>, but returns only the common name (CN) portion of each
-        /// group's distinguished name rather than the full LDAP string.
+        /// Same as <see cref="Groups"/>, but returns only the unescaped common name (CN) from the first
+        /// RDN of each group's distinguished name rather than the full LDAP string.
         /// </summary>
         public List<String> GroupsCommonName
         {
@@ -312,12 +319,9 @@ namespace ActiveDirectory
 
                 foreach (String group in Groups)
                 {
-                    foreach (String el in group.Split(','))
+                    if (LdapHelper.ExtractCommonName(group) is { } cn)
                     {
-                        if (el.StartsWith("CN="))
-                        {
-                            result.Add(el.Substring(3));
-                        }
+                        result.Add(cn);
                     }
                 }
 
@@ -684,7 +688,9 @@ namespace ActiveDirectory
             if (string.IsNullOrEmpty(destinationOU))
                 throw new ArgumentNullException(nameof(destinationOU));
             using var destination = new DirectoryEntry(
-                destinationOU.Contains("LDAP://") ? destinationOU : "LDAP://" + destinationOU);
+                destinationOU.StartsWith("LDAP://", StringComparison.OrdinalIgnoreCase)
+                    ? "LDAP://" + destinationOU.Substring(7)
+                    : "LDAP://" + destinationOU);
             AssertBound().MoveTo(destination);
         }
 

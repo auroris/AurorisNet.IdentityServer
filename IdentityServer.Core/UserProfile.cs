@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Security.Claims;
+using System.Linq;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Security.Claims;
 using ActiveDirectory;
 
 namespace IdentityServer;
@@ -34,6 +36,15 @@ internal sealed class DirectoryIdentityException(string message) : InvalidOperat
 [SupportedOSPlatform("windows")]
 internal sealed class WindowsUserProfileProvider : IUserProfileProvider
 {
+    private readonly Func<string, string, ADUser> _resolveUser;
+
+    public WindowsUserProfileProvider() : this(null) { }
+
+    internal WindowsUserProfileProvider(Func<string, string, ADUser>? resolveUser)
+    {
+        _resolveUser = resolveUser ?? ResolveActiveDirectoryUser;
+    }
+
     public UserProfile GetProfile(ClaimsPrincipal principal, bool includeGroups)
     {
         if (principal.Identity?.IsAuthenticated != true)
@@ -41,16 +52,88 @@ internal sealed class WindowsUserProfileProvider : IUserProfileProvider
         string account = principal.Identity.Name ?? throw new DirectoryIdentityException("The authenticated account has no name.");
         string subject = principal.FindFirst(ClaimTypes.PrimarySid)?.Value
             ?? throw new DirectoryIdentityException("The authenticated Windows account has no primary SID.");
-        string username = account.Contains('\\') ? account[(account.IndexOf('\\') + 1)..] : account;
+        try
+        {
+            _ = LdapUserProfileProvider.SidFromString(subject);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new DirectoryIdentityException(ex.Message);
+        }
+
+        string username = ExtractUserName(account);
         if (principal.HasClaim(ClaimTypes.GroupSid, "S-1-5-113"))
             return new() { Subject = subject, Username = username, AccountName = account, DisplayName = username, IsLocal = true };
 
-        using var user = new ADUser(account);
+        using var user = _resolveUser(subject, account);
+        if (!string.IsNullOrEmpty(user.Sid) && !string.Equals(user.Sid, subject, StringComparison.OrdinalIgnoreCase))
+            throw new DirectoryIdentityException("The resolved Active Directory account SID does not match the authenticated Windows identity.");
+
+        string resolvedUsername = !string.IsNullOrWhiteSpace(user.Username) ? user.Username : username;
+        string displayName = !string.IsNullOrWhiteSpace(user.DisplayName) ? user.DisplayName
+            : !string.IsNullOrWhiteSpace(user.Name) ? user.Name
+            : !string.IsNullOrWhiteSpace(user.Username) ? user.Username
+            : username;
+
         return new()
         {
-            Subject = subject, Username = user.Username, AccountName = account, DisplayName = user.DisplayName,
-            Email = user.Email, GivenName = user.GivenName, Surname = user.Surname, TelephoneNumber = user.TelephoneNumber,
+            Subject = subject,
+            Username = resolvedUsername,
+            AccountName = account,
+            DisplayName = displayName,
+            Email = user.Email,
+            GivenName = user.GivenName,
+            Surname = user.Surname,
+            TelephoneNumber = user.TelephoneNumber,
             Groups = includeGroups ? user.GroupsCommonName : Array.Empty<string>()
         };
+    }
+
+    private static string ExtractUserName(string account)
+    {
+        int slash = account.IndexOf('\\');
+        if (slash >= 0) return account[(slash + 1)..];
+        int at = account.IndexOf('@');
+        if (at > 0) return account[..at];
+        return account;
+    }
+
+    private static ADUser ResolveActiveDirectoryUser(string subject, string account)
+    {
+        string sidPath = $"LDAP://<SID={subject}>";
+        ADUser? bySid = null;
+        try
+        {
+            bySid = new ADUser(sidPath);
+            _ = bySid.Get.NativeObject;
+            return bySid;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            bySid?.Dispose();
+        }
+
+        if (!account.Contains('\\') && account.LastIndexOf('@') is int at && at > 0 && at < account.Length - 1)
+        {
+            string domain = account[(at + 1)..];
+            if (!domain.Any(c => c is ':' or '/' or '@' or '\\' or '\0' || char.IsWhiteSpace(c)))
+            {
+                var domainUpnSearch = new DirectorySearch($"LDAP://{domain}", ADObject.ObjectClass.User);
+                domainUpnSearch.PropertiesToSearch.Add("userPrincipalName", account);
+                domainUpnSearch.PropertiesToLoad.Add(ADProperties.CommonName);
+                if (domainUpnSearch.FindOneEntry() is { } domainEntry)
+                    return new ADUser(domainEntry);
+            }
+
+            var defaultUpnSearch = new DirectorySearch(null, ADObject.ObjectClass.User);
+            defaultUpnSearch.PropertiesToSearch.Add("userPrincipalName", account);
+            defaultUpnSearch.PropertiesToLoad.Add(ADProperties.CommonName);
+            if (defaultUpnSearch.FindOneEntry() is { } defaultEntry)
+                return new ADUser(defaultEntry);
+
+            throw new InvalidOperationException($"User '{account}' was not found in Active Directory.");
+        }
+
+        return new ADUser(account);
     }
 }

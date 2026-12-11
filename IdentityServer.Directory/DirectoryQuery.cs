@@ -180,42 +180,8 @@ public static class DirectoryQuery
     /// when the first component is not a CN.
     /// </summary>
     /// <param name="distinguishedName">A distinguished name as Active Directory returns it.</param>
-    internal static string? CommonName(string? distinguishedName)
-    {
-        if (string.IsNullOrEmpty(distinguishedName)) return null;
-        int equals = distinguishedName.IndexOf('=');
-        if (equals < 0 || !distinguishedName.AsSpan(0, equals).Trim().Equals("CN", StringComparison.OrdinalIgnoreCase))
-            return null;
-
-        // RFC 4514: a backslash escapes the next character, or introduces two hex digits of a
-        // UTF-8 byte; an unescaped comma or plus ends the component.
-        var value = new StringBuilder();
-        var utf8 = new List<byte>();
-        for (int i = equals + 1; i < distinguishedName.Length; i++)
-        {
-            char c = distinguishedName[i];
-            if (c == '\\' && i + 2 < distinguishedName.Length
-                && char.IsAsciiHexDigit(distinguishedName[i + 1]) && char.IsAsciiHexDigit(distinguishedName[i + 2]))
-            {
-                utf8.Add(Convert.ToByte(distinguishedName.Substring(i + 1, 2), 16));
-                i += 2;
-                continue;
-            }
-
-            FlushUtf8(value, utf8);
-            if (c == '\\' && i + 1 < distinguishedName.Length)
-            {
-                value.Append(distinguishedName[++i]);
-                continue;
-            }
-            if (c == ',' || c == '+') break;
-            value.Append(c);
-        }
-        FlushUtf8(value, utf8);
-
-        string name = value.ToString().Trim();
-        return name.Length > 0 ? name : null;
-    }
+    internal static string? CommonName(string? distinguishedName) =>
+        LdapHelper.ExtractCommonName(distinguishedName);
 
     /// <summary>
     /// The first <c>DC=</c> label of a distinguished name in upper case, which is the NetBIOS
@@ -232,12 +198,5 @@ public static class DirectoryQuery
                 return part[3..].ToUpperInvariant();
         }
         return null;
-    }
-
-    private static void FlushUtf8(StringBuilder value, List<byte> utf8)
-    {
-        if (utf8.Count == 0) return;
-        value.Append(Encoding.UTF8.GetString(utf8.ToArray()));
-        utf8.Clear();
     }
 }

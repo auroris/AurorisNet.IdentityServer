@@ -68,7 +68,9 @@ public static class IdentityServerExtensions
         var logger = app.ApplicationServices.GetRequiredService<ILoggerFactory>().CreateLogger("IdentityServer.Startup");
         bool persistKeys = configuration.GetValue<bool>("IdentityServer:PersistKeys");
         string serverUri = configuration.GetValue<string>("IdentityServer:ServerUri") ?? "*";
-        string[] hosts = configuration.GetSection("IdentityServer:Hosts").Get<string[]>() ?? [];
+        string[] hosts = (configuration.GetSection("IdentityServer:Hosts").Get<string[]>() ?? [])
+            .Where(host => !string.IsNullOrWhiteSpace(host))
+            .ToArray();
         var identityOptions = app.ApplicationServices.GetRequiredService<IdentityProviderOptions>();
         logger.LogInformation("Browser authentication: {AuthenticationMode}; directory provider: {DirectoryProvider}. These choices are resolved at startup; changes require a restart.",
             identityOptions.Authentication, identityOptions.Provider);

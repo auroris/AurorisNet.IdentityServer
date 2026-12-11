@@ -1,5 +1,6 @@
 using System;
 using System.DirectoryServices;
+using System.Linq;
 
 namespace ActiveDirectory
 {
@@ -20,24 +21,33 @@ namespace ActiveDirectory
         /// </summary>
         /// <param name="userName">A SAM account name, <c>DOMAIN\username</c>, or <c>LDAP://...</c> path.</param>
         /// <exception cref="ArgumentNullException">Thrown if <paramref name="userName"/> is null or empty.</exception>
+        /// <exception cref="ArgumentException">Thrown if a domain-qualified <paramref name="userName"/> is malformed.</exception>
         /// <exception cref="InvalidOperationException">Thrown if no matching user is found in Active Directory.</exception>
         public ADUser(String userName)
         {
             if (String.IsNullOrEmpty(userName))
                 throw new ArgumentNullException(nameof(userName));
 
-            if (userName.Contains("LDAP://"))
+            if (userName.StartsWith("LDAP://", StringComparison.OrdinalIgnoreCase))
             {
-                if (!DirectoryEntry.Exists(userName))
-                    throw new InvalidOperationException($"No Active Directory user was found at path '{userName}'.");
-                base.adobject = new DirectoryEntry(userName);
+                string ldapPath = "LDAP://" + userName.Substring(7);
+                if (!DirectoryEntry.Exists(ldapPath))
+                    throw new InvalidOperationException($"No Active Directory user was found at path '{ldapPath}'.");
+                base.adobject = new DirectoryEntry(ldapPath);
             }
             else
             {
                 string? ldapRoot = null;
-                if (userName.Contains("\\"))
+                if (userName.Contains('\\'))
                 {
                     var parts = userName.Split('\\');
+                    if (parts.Length != 2
+                        || string.IsNullOrEmpty(parts[0])
+                        || string.IsNullOrEmpty(parts[1])
+                        || parts[0].Any(c => c is ':' or '/' or '@' or '\0' || char.IsWhiteSpace(c)))
+                    {
+                        throw new ArgumentException("Domain-qualified user names must have the form DOMAIN\\user with a valid domain name.", nameof(userName));
+                    }
                     ldapRoot = $"LDAP://{parts[0]}";
                     userName = parts[1];
                 }

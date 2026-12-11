@@ -12,6 +12,7 @@ using System;
 using System.Linq;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using System.Text;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 using static OpenIddict.Server.OpenIddictServerEvents;
 using System.Text.RegularExpressions;
@@ -46,6 +47,78 @@ namespace IdentityServer
         {
             public string ClientId { get; init; } = "";
             public string? ClientSecret { get; init; }
+            public string[]? RedirectUris { get; init; }
+            public bool AllowImplicitFlow { get; init; }
+            public bool AllowHybridFlow { get; init; }
+        }
+
+        private static bool HasRealSecret(ClientConfig client) =>
+            !string.IsNullOrEmpty(client.ClientSecret) && client.ClientSecret != "*";
+
+        private static bool SecretMatches(string expected, string? actual)
+        {
+            if (actual is null) return false;
+            Span<byte> expectedHash = stackalloc byte[SHA256.HashSizeInBytes];
+            Span<byte> actualHash = stackalloc byte[SHA256.HashSizeInBytes];
+            SHA256.HashData(Encoding.UTF8.GetBytes(expected), expectedHash);
+            SHA256.HashData(Encoding.UTF8.GetBytes(actual), actualHash);
+            return CryptographicOperations.FixedTimeEquals(expectedHash, actualHash);
+        }
+
+        private static bool HasExplicitPort(string rawUri)
+        {
+            int schemeEnd = rawUri.IndexOf("://", StringComparison.Ordinal);
+            if (schemeEnd < 0) return false;
+            ReadOnlySpan<char> rest = rawUri.AsSpan(schemeEnd + 3);
+            int authorityEnd = rest.IndexOfAny(['/', '?', '#']);
+            ReadOnlySpan<char> authority = authorityEnd >= 0 ? rest[..authorityEnd] : rest;
+            if (authority.StartsWith("[", StringComparison.Ordinal))
+            {
+                int closeBracket = authority.IndexOf(']');
+                return closeBracket >= 0 && closeBracket + 1 < authority.Length && authority[closeBracket + 1] == ':';
+            }
+            return authority.IndexOf(':') >= 0;
+        }
+
+        private static bool MatchesConfiguredRedirectUri(Uri redirectUri, string? configured)
+        {
+            if (string.IsNullOrWhiteSpace(configured)
+                || !Uri.TryCreate(configured.Trim(), UriKind.Absolute, out Uri? allowedUri)
+                || !string.IsNullOrEmpty(allowedUri.Fragment))
+            {
+                return false;
+            }
+
+            if (allowedUri.Scheme != Uri.UriSchemeHttp && allowedUri.Scheme != Uri.UriSchemeHttps)
+                return false;
+
+            return string.Equals(redirectUri.Scheme, allowedUri.Scheme, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(redirectUri.Host, allowedUri.Host, StringComparison.OrdinalIgnoreCase)
+                && redirectUri.Port == allowedUri.Port
+                && string.Equals(redirectUri.AbsolutePath, allowedUri.AbsolutePath, StringComparison.Ordinal)
+                && string.Equals(redirectUri.Query, allowedUri.Query, StringComparison.Ordinal);
+        }
+
+        private static bool MatchesConfiguredHostOrigin(Uri redirectUri, string? hostEntry)
+        {
+            if (string.IsNullOrWhiteSpace(hostEntry))
+                return false;
+
+            string trimmed = hostEntry.Trim();
+            if (!Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? allowedOrigin))
+                return false;
+
+            if (allowedOrigin.Scheme != Uri.UriSchemeHttp && allowedOrigin.Scheme != Uri.UriSchemeHttps)
+                return false;
+
+            if (!string.Equals(redirectUri.Scheme, allowedOrigin.Scheme, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(redirectUri.Host, allowedOrigin.Host, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            bool enforcePort = HasExplicitPort(trimmed) || !allowedOrigin.IsLoopback;
+            return !enforcePort || redirectUri.Port == allowedOrigin.Port;
         }
 
         /// <summary>
@@ -112,8 +185,13 @@ namespace IdentityServer
                     options.AddSigningKey(new RsaSecurityKey(RSA.Create(2048)))
                            .AddEncryptionKey(new RsaSecurityKey(RSA.Create(2048)));
                 options.AllowAuthorizationCodeFlow();
-                options.AllowHybridFlow();
-                options.AllowImplicitFlow();
+                var configuredClients = configuration.GetSection("IdentityServer:Clients").Get<ClientConfig[]>() ?? [];
+                if (configuration.GetValue<bool>("IdentityServer:AllowHybridFlow") || configuredClients.Any(c => c.AllowHybridFlow))
+                    options.AllowHybridFlow();
+                if (configuration.GetValue<bool>("IdentityServer:AllowImplicitFlow") || configuredClients.Any(c => c.AllowImplicitFlow))
+                    options.AllowImplicitFlow();
+                if (configuration.GetValue("IdentityServer:RequirePkce", defaultValue: true))
+                    options.RequireProofKeyForCodeExchange();
 
                 var accessTokenLifetime = configuration.GetValue<TimeSpan?>("IdentityServer:AccessTokenLifetime");
                 if (accessTokenLifetime.HasValue) options.SetAccessTokenLifetime(accessTokenLifetime.Value);
@@ -154,7 +232,8 @@ namespace IdentityServer
                     {
                         var logger = GetLogger(context.Transaction.GetHttpRequest()?.HttpContext);
 
-                        if (FindClient(configuration, context.Request.ClientId) == null)
+                        var client = FindClient(configuration, context.Request.ClientId);
+                        if (client == null)
                         {
                             logger.LogWarning("Authorization request rejected: unknown client_id '{ClientId}'. Match the application's client_id to an entry in IdentityServer:Clients; this identifies the application, not the Windows user.",
                                 context.Request.ClientId);
@@ -166,18 +245,66 @@ namespace IdentityServer
                             return default;
                         }
 
-                        var redirectHost = new Uri(context.RedirectUri!).Host;
-                        // This is a host-name allowlist, not a full callback-URL comparison. CORS
-                        // uses the same settings as origins, where scheme and port also matter.
+                        bool hasRealSecret = HasRealSecret(client);
+                        if (context.Request.IsImplicitFlow()
+                            && !(client.AllowImplicitFlow || (!hasRealSecret && configuration.GetValue<bool>("IdentityServer:AllowImplicitFlow"))))
+                        {
+                            logger.LogWarning("Authorization request rejected for client '{ClientId}': implicit flow is not permitted for this client.",
+                                context.Request.ClientId);
+                            context.Reject(
+                                error: Errors.UnauthorizedClient,
+                                description: "Implicit flow is not permitted for this client.");
+                            return default;
+                        }
+
+                        if (context.Request.IsHybridFlow()
+                            && !(client.AllowHybridFlow || (!hasRealSecret && configuration.GetValue<bool>("IdentityServer:AllowHybridFlow"))))
+                        {
+                            logger.LogWarning("Authorization request rejected for client '{ClientId}': hybrid flow is not permitted for this client.",
+                                context.Request.ClientId);
+                            context.Reject(
+                                error: Errors.UnauthorizedClient,
+                                description: "Hybrid flow is not permitted for this client.");
+                            return default;
+                        }
+
+                        if (string.IsNullOrEmpty(context.RedirectUri)
+                            || !Uri.TryCreate(context.RedirectUri, UriKind.Absolute, out Uri? redirectUri)
+                            || !string.IsNullOrEmpty(redirectUri.Fragment)
+                            || (redirectUri.Scheme != Uri.UriSchemeHttp && redirectUri.Scheme != Uri.UriSchemeHttps))
+                        {
+                            logger.LogWarning("Authorization request rejected for client '{ClientId}': redirect_uri is malformed or uses a disallowed scheme.",
+                                context.Request.ClientId);
+                            context.Reject(
+                                error: Errors.InvalidRequest,
+                                description: "The specified redirect_uri is not valid.");
+                            return default;
+                        }
+
+                        if (client.RedirectUris is not null)
+                        {
+                            if (client.RedirectUris.Any(allowed => MatchesConfiguredRedirectUri(redirectUri, allowed)))
+                            {
+                                return default;
+                            }
+
+                            logger.LogWarning("Authorization request rejected for client '{ClientId}': redirect_uri does not match the client's configured RedirectUris.",
+                                context.Request.ClientId);
+                            context.Reject(
+                                error: Errors.InvalidRequest,
+                                description: "The specified redirect_uri is not valid.");
+                            return default;
+                        }
+
                         if ((configuration.GetSection("IdentityServer:Hosts").Get<string[]>() ?? [])
-                            .Any(s => new Uri(s).Host.Equals(redirectHost, StringComparison.OrdinalIgnoreCase)))
+                            .Any(hostEntry => MatchesConfiguredHostOrigin(redirectUri, hostEntry)))
                         {
                             return default;
                         }
 
-                        // Log only the host: callback paths or query strings may contain private data.
-                        logger.LogWarning("Authorization request rejected for client '{ClientId}': redirect_uri host '{RedirectHost}' is not in IdentityServer:Hosts. Check the application's callback URL and allow its host only if it is a trusted destination for sign-in results.",
-                            context.Request.ClientId, redirectHost);
+                        // Log only the origin: callback paths or query strings may contain private data.
+                        logger.LogWarning("Authorization request rejected for client '{ClientId}': redirect_uri origin '{RedirectScheme}://{RedirectHost}:{RedirectPort}' is not in IdentityServer:Hosts. Check the application's callback URL and allow its origin only if it is a trusted destination for sign-in results.",
+                            context.Request.ClientId, redirectUri.Scheme, redirectUri.Host, redirectUri.Port);
                         context.Reject(
                             error: Errors.InvalidRequest,
                             description: "The specified redirect_uri is not valid.");
@@ -205,7 +332,7 @@ namespace IdentityServer
                         }
 
                         if (client.ClientSecret != null && client.ClientSecret != "*" &&
-                            !string.Equals(client.ClientSecret, context.Request.ClientSecret, StringComparison.Ordinal))
+                            !SecretMatches(client.ClientSecret, context.Request.ClientSecret))
                         {
                             logger.LogWarning("Token request rejected: invalid client_secret for client '{ClientId}'. The application's credential must match its IdentityServer:Clients entry; this is not the user's Windows password.",
                                 context.Request.ClientId);

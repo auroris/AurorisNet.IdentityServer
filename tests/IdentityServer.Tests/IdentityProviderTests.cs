@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Security.Principal;
 using System.Text.RegularExpressions;
+using ActiveDirectory;
 using Microsoft.Extensions.Configuration;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
@@ -132,8 +133,118 @@ public sealed class IdentityProviderTests
         Assert.Equal("alice", user.Username);
         Assert.Empty(user.Groups);
         var claims = ProfileClaims.Create(user, [Scopes.OpenId, Scopes.Email, Scopes.Profile, Scopes.Roles], []);
-        Assert.Equal("alice@localhost", claims.FindFirst(ClaimTypes.Email)?.Value);
+        Assert.Equal("S-1-5-21-1-2-3-1001@localhost", claims.FindFirst(ClaimTypes.Email)?.Value);
         Assert.Equal("MACHINE\\alice", claims.FindFirst(ClaimTypes.WindowsAccountName)?.Value);
+
+        // A recycled or colliding username with a different SID gets a distinct synthetic email.
+        var secondIdentity = new ClaimsIdentity([
+            new Claim(ClaimTypes.Name, "OTHERMACHINE\\alice"),
+            new Claim(ClaimTypes.PrimarySid, "S-1-5-21-1-2-3-2002"),
+            new Claim(ClaimTypes.GroupSid, "S-1-5-113")], "NTLM");
+        var secondUser = new WindowsUserProfileProvider().GetProfile(new(secondIdentity), includeGroups: false);
+        var secondClaims = ProfileClaims.Create(secondUser, [Scopes.OpenId, Scopes.Email], []);
+        Assert.Equal("S-1-5-21-1-2-3-2002@localhost", secondClaims.FindFirst(ClaimTypes.Email)?.Value);
+        Assert.NotEqual(claims.FindFirst(ClaimTypes.Email)?.Value, secondClaims.FindFirst(ClaimTypes.Email)?.Value);
+    }
+
+    [Fact]
+    public void GroupsCommonName_ExtractsAndUnescapesOnlyTheFirstCnRdn_IgnoringParentContainers()
+    {
+        using var user = new ADUser();
+        user.SetCachedProperty(ADProperties.MemberOf,
+            "CN=Domain Users,CN=Users,DC=example,DC=com",
+            "CN=Administrators,CN=Builtin,DC=example,DC=com",
+            "CN=Ops\\, Tier 1,OU=Groups,DC=example,DC=com",
+            "cn=App\\+Devs,OU=Groups,DC=example,DC=com",
+            "CN=Quote\\\"Slash\\\\End,CN=Users,DC=example,DC=com",
+            "CN=Ren\\C3\\A9 Team,CN=Users,DC=example,DC=com",
+            "OU=NotACnGroup,CN=Users,DC=example,DC=com");
+
+        Assert.Equal(
+            [
+                "Domain Users",
+                "Administrators",
+                "Ops, Tier 1",
+                "App+Devs",
+                "Quote\"Slash\\End",
+                "René Team"
+            ],
+            user.GroupsCommonName);
+        Assert.DoesNotContain("Users", user.GroupsCommonName);
+        Assert.DoesNotContain("Builtin", user.GroupsCommonName);
+    }
+
+    [Theory]
+    [InlineData("\\alice")]
+    [InlineData("DOMAIN\\")]
+    [InlineData("DOM1\\DOM2\\alice")]
+    [InlineData("evil:389\\alice")]
+    [InlineData("evil/ou\\alice")]
+    [InlineData("user@evil\\alice")]
+    [InlineData("DOM\0AIN\\alice")]
+    [InlineData("DOM AIN\\alice")]
+    [InlineData(" DOMAIN\\alice")]
+    [InlineData("prefixLDAP://evil\\alice")]
+    public void AdUserConstructor_RejectsMalformedDomainUserNamesBeforeConnecting(string malformed)
+    {
+        Assert.Throws<ArgumentException>(() => new ADUser(malformed));
+    }
+
+    [Fact]
+    public void WindowsUserProfileProvider_ResolvesKerberosUpnByPrimarySid_AndFallsBackDisplayName()
+    {
+        if (!OperatingSystem.IsWindows()) Assert.Skip("Windows provider requires Windows.");
+        const string sid = "S-1-5-21-10-20-30-1001";
+        string? capturedSid = null;
+        string? capturedAccount = null;
+
+        var provider = new WindowsUserProfileProvider((resolvedSid, resolvedAccount) =>
+        {
+            capturedSid = resolvedSid;
+            capturedAccount = resolvedAccount;
+            var adUser = new ADUser();
+            adUser.SetCachedProperty(ADProperties.ObjectSid, LdapUserProfileProvider.SidFromString(sid));
+            adUser.SetCachedProperty(ADProperties.User.SamAccountName, "alice");
+            adUser.SetCachedProperty(ADProperties.CommonName, "Alice CommonName");
+            adUser.SetCachedProperty(ADProperties.MemberOf, "CN=App Editors,CN=Users,DC=corp,DC=example,DC=com");
+            return adUser;
+        });
+
+        var identity = new ClaimsIdentity([
+            new Claim(ClaimTypes.Name, "alice@corp.example.com"),
+            new Claim(ClaimTypes.PrimarySid, sid)], "Kerberos");
+        var profile = provider.GetProfile(new(identity), includeGroups: true);
+
+        Assert.Equal(sid, capturedSid);
+        Assert.Equal("alice@corp.example.com", capturedAccount);
+        Assert.Equal(sid, profile.Subject);
+        Assert.Equal("alice", profile.Username);
+        Assert.Equal("alice@corp.example.com", profile.AccountName);
+        Assert.Equal("Alice CommonName", profile.DisplayName);
+        Assert.Equal(["App Editors"], profile.Groups);
+
+        // Falls back further to Username, then principal username when both DisplayName and Name (cn) are empty.
+        var usernameFallbackProvider = new WindowsUserProfileProvider((_, _) =>
+        {
+            var adUser = new ADUser();
+            adUser.SetCachedProperty(ADProperties.User.SamAccountName, "alice.sam");
+            return adUser;
+        });
+        Assert.Equal("alice.sam", usernameFallbackProvider.GetProfile(new(identity), includeGroups: false).DisplayName);
+
+        var principalFallbackProvider = new WindowsUserProfileProvider((_, _) =>
+        {
+            var adUser = new ADUser();
+            adUser.SetCachedProperty(ADProperties.ObjectSid, LdapUserProfileProvider.SidFromString(sid));
+            return adUser;
+        });
+        Assert.Equal("alice", principalFallbackProvider.GetProfile(new(identity), includeGroups: false).DisplayName);
+
+        // Malformed SID is rejected as a directory policy failure before resolving.
+        var badSidIdentity = new ClaimsIdentity([
+            new Claim(ClaimTypes.Name, "alice@corp.example.com"),
+            new Claim(ClaimTypes.PrimarySid, "S-1-5-21-not-a-sid>/../")], "Kerberos");
+        Assert.Throws<DirectoryIdentityException>(() => provider.GetProfile(new(badSidIdentity), includeGroups: false));
     }
 
     [Fact]

@@ -30,6 +30,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="IdentityServer.Directory" />
+    <InternalsVisibleTo Include="IdentityServer.Tests" />
+    <InternalsVisibleTo Include="IdentityServer.Directory.Tests" />
     <PackageReference Include="System.DirectoryServices" Version="11.0.0" />
     <!-- Ship this project's NuGet-specific README, separate from the repository overview. -->
     <None Update="README.md" Pack="true" PackagePath="/" />

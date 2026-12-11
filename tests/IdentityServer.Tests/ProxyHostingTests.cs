@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Connections;
@@ -16,6 +18,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 using static IdentityServer.Tests.IdentityProviderTests;
 
 namespace IdentityServer.Tests;
@@ -68,13 +71,16 @@ public sealed class ProxyHostingTests
     [InlineData("Strip")]
     public async Task ProxyPrincipalCompletesCodeFlow_AndTokenEndpointRemainsAnonymous(string mode)
     {
+        const string verifier = "proxy-pkce-verifier-with-at-least-forty-three-characters-0123456";
+        string challenge = Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
         using var host = new ProxyHost(pathMode: mode);
         using var client = host.CreateClient(new() { AllowAutoRedirect = false });
         string prefix = mode == "Strip" ? "" : "/IdentityServer";
         string authorize = QueryHelpers.AddQueryString(prefix + "/connect/authorize", new Dictionary<string, string?>
         {
             ["client_id"] = "proxy-test", ["redirect_uri"] = "https://app.example/callback", ["response_type"] = "code",
-            ["response_mode"] = "query", ["scope"] = "openid profile", ["nonce"] = "proxy-test"
+            ["response_mode"] = "query", ["scope"] = "openid profile", ["nonce"] = "proxy-test",
+            ["code_challenge"] = challenge, ["code_challenge_method"] = "S256"
         });
         using var request = Request(authorize, "alice@EXAMPLE.COM");
         using var authorization = await client.SendAsync(request, TestContext.Current.CancellationToken);
@@ -86,7 +92,7 @@ public sealed class ProxyHostingTests
         tokenRequest.Content = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["grant_type"] = "authorization_code", ["client_id"] = "proxy-test", ["code"] = query["code"].ToString(),
-            ["redirect_uri"] = "https://app.example/callback"
+            ["redirect_uri"] = "https://app.example/callback", ["code_verifier"] = verifier
         });
         using var token = await client.SendAsync(tokenRequest, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, token.StatusCode);

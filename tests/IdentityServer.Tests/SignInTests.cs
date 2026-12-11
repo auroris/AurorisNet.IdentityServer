@@ -88,6 +88,27 @@ public sealed class SignInTests
         Assert.False(refusal.TryGetProperty("id_token", out _));
     }
 
+    [Fact]
+    public async Task ConfidentialClient_EnforcesClientSecretAtTokenEndpoint()
+    {
+        using var host = CreateHost("ActiveDirectory", "Kerberos", new TestProfiles("S-1-5-21-1-2-3-1001"), clientSecret: "Top-Secret-Client-Key-99");
+        using var client = host.CreateClient(new() { AllowAutoRedirect = false });
+        using var authorization = await client.GetAsync(AuthorizeUrl(), TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Redirect, authorization.StatusCode);
+        string code = QueryHelpers.ParseQuery(authorization.Headers.Location!.Query)["code"].ToString();
+        Assert.NotEmpty(code);
+
+        // Missing and wrong client_secret fail without consuming the authorization code.
+        using (var missingSecret = await Exchange(client, code, Verifier, clientSecret: null))
+            Assert.False(missingSecret.IsSuccessStatusCode);
+        using (var wrongSecret = await Exchange(client, code, Verifier, clientSecret: "Top-Secret-Client-Key-00"))
+            Assert.False(wrongSecret.IsSuccessStatusCode);
+
+        // Exact matching secret succeeds.
+        using var valid = await Exchange(client, code, Verifier, clientSecret: "Top-Secret-Client-Key-99");
+        Assert.Equal(HttpStatusCode.OK, valid.StatusCode);
+    }
+
     [Theory]
     [InlineData("NTLM")]
     [InlineData("Negotiate")]
@@ -127,7 +148,7 @@ public sealed class SignInTests
         Assert.Equal(1, profiles.Reads);
     }
 
-    private static WebApplicationFactory<Program> CreateHost(string provider, string protocol, IUserProfileProvider profiles) =>
+    private static WebApplicationFactory<Program> CreateHost(string provider, string protocol, IUserProfileProvider profiles, string? clientSecret = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
@@ -136,6 +157,7 @@ public sealed class SignInTests
                 ["IdentityServer:PersistKeys"] = "false",
                 ["IdentityServer:Hosts:0"] = "https://app.example",
                 ["IdentityServer:Clients:0:ClientId"] = "test-client",
+                ["IdentityServer:Clients:0:ClientSecret"] = clientSecret,
                 ["IdentityServer:Groups:0"] = "^App ",
                 ["IdentityServer:Authentication:Mode"] = "Kerberos",
                 ["IdentityServer:Directory:Provider"] = provider,
@@ -163,12 +185,17 @@ public sealed class SignInTests
         ["code_challenge_method"] = "S256", ["code_challenge"] = Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(Verifier)))
     });
 
-    private static Task<HttpResponseMessage> Exchange(HttpClient client, string code, string verifier) =>
-        client.PostAsync("/connect/token", new FormUrlEncodedContent(new Dictionary<string, string>
+    private static Task<HttpResponseMessage> Exchange(HttpClient client, string code, string verifier, string? clientSecret = null)
+    {
+        var form = new Dictionary<string, string>
         {
             ["grant_type"] = "authorization_code", ["client_id"] = "test-client", ["redirect_uri"] = Callback,
             ["code"] = code, ["code_verifier"] = verifier
-        }), TestContext.Current.CancellationToken);
+        };
+        if (clientSecret is not null)
+            form["client_secret"] = clientSecret;
+        return client.PostAsync("/connect/token", new FormUrlEncodedContent(form), TestContext.Current.CancellationToken);
+    }
 
     private sealed class TestProfiles(string subject) : IUserProfileProvider
     {
