@@ -93,6 +93,9 @@ namespace ActiveDirectory
 
             var andTerms = new List<string> { $"({classFilter})" };
 
+            if (_objectClass == ObjectClass.User)
+                andTerms.Add("(objectCategory=person)");
+
             if (AdditionalFilter != null)
                 andTerms.Add($"({AdditionalFilter})");
 
@@ -128,10 +131,14 @@ namespace ActiveDirectory
                 ? new DirectorySearcher(root, BuildFilter())
                 : new DirectorySearcher(BuildFilter());
 
+            searcher.ClientTimeout = TimeSpan.FromSeconds(10);
+            searcher.ServerTimeLimit = TimeSpan.FromSeconds(10);
             foreach (string prop in PropertiesToLoad)
                 searcher.PropertiesToLoad.Add(prop);
 
-            // Always include objectguid (stable GUID-based binding) and objectClass (type dispatch).
+            // Keep the identity fields needed for binding, membership changes and type dispatch.
+            if (!PropertiesToLoad.Contains(ADProperties.DistinguishedName))
+                searcher.PropertiesToLoad.Add(ADProperties.DistinguishedName);
             if (!PropertiesToLoad.Contains(ADProperties.ObjectGuid))
                 searcher.PropertiesToLoad.Add(ADProperties.ObjectGuid);
             if (!PropertiesToLoad.Contains(ADProperties.ObjectClass))

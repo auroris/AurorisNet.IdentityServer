@@ -1,6 +1,9 @@
 using System;
 using System.IO;
 using System.Security.Cryptography;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Runtime.Versioning;
 using System.Text;
 using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
@@ -47,6 +50,7 @@ internal static class TokenKeyStore
                 }
                 WriteNewKey(keyPath, encrypted);
             }
+            if (OperatingSystem.IsWindows()) new FileInfo(keyPath).SetAccessControl(KeyPermissions());
             // Always read the winning file, including when another process created it concurrently.
             if (portable)
                 rsa.ImportFromEncryptedPem(File.ReadAllText(keyPath), password!);
@@ -57,9 +61,23 @@ internal static class TokenKeyStore
                 try { rsa.ImportFromPem(Encoding.UTF8.GetString(plaintext)); }
                 finally { CryptographicOperations.ZeroMemory(plaintext); }
             }
-            return new RsaSecurityKey(rsa);
+            var key = new RsaSecurityKey(rsa);
+            key.KeyId = Base64UrlEncoder.Encode(key.ComputeJwkThumbprint());
+            return key;
         }
         catch { rsa.Dispose(); throw; }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static FileSecurity KeyPermissions()
+    {
+        var permissions = new FileSecurity();
+        permissions.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        using var identity = WindowsIdentity.GetCurrent();
+        foreach (var sid in new[] { identity.User!, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                     new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) })
+            permissions.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, AccessControlType.Allow));
+        return permissions;
     }
 
     private static void WriteNewKey(string path, byte[] encrypted)
@@ -67,9 +85,11 @@ internal static class TokenKeyStore
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
-            if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            using (var file = new FileStream(temporary, options)) { file.Write(encrypted); file.Flush(true); }
+            using (var file = OperatingSystem.IsWindows()
+                ? FileSystemAclExtensions.Create(new FileInfo(temporary), FileMode.CreateNew, FileSystemRights.FullControl,
+                    FileShare.None, 4096, FileOptions.None, KeyPermissions())
+                : new FileStream(temporary, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write,
+                    Share = FileShare.None, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite })) { file.Write(encrypted); file.Flush(true); }
             try { File.Move(temporary, path, overwrite: false); }
             catch (IOException) when (File.Exists(path)) { /* Another process won; load its complete key. */ }
         }

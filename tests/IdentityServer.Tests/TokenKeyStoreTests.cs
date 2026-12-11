@@ -44,10 +44,15 @@ public sealed class TokenKeyStoreTests : IDisposable
     {
         if (!OperatingSystem.IsWindows()) Assert.Skip("DPAPI requires Windows.");
         var configuration = Configuration(("IdentityServer:PersistKeys", "true"), ("IdentityServer:DataPath", _path));
-        using var original = TokenKeyStore.LoadOrCreate(configuration, name).Rsa;
+        var originalKey = TokenKeyStore.LoadOrCreate(configuration, name);
+        using var original = originalKey.Rsa;
         string keyFile = Path.Combine(_path, name + ".bin");
         byte[] saved = File.ReadAllBytes(keyFile);
-        using var loaded = TokenKeyStore.LoadOrCreate(configuration, name).Rsa;
+        var loadedKey = TokenKeyStore.LoadOrCreate(configuration, name);
+        using var loaded = loadedKey.Rsa;
+        Assert.False(string.IsNullOrWhiteSpace(originalKey.KeyId));
+        Assert.Equal(originalKey.KeyId, loadedKey.KeyId);
+        Assert.True(new FileInfo(keyFile).GetAccessControl().AreAccessRulesProtected);
         Assert.Equal(original.ExportSubjectPublicKeyInfo(), loaded.ExportSubjectPublicKeyInfo());
         Assert.Equal(saved, File.ReadAllBytes(keyFile));
         Assert.False(File.Exists(Path.Combine(_path, name + ".pem")));

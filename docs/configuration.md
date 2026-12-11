@@ -98,7 +98,7 @@ another.
 signing key rejects tokens signed with a new key until it reads the JWKS again.
 
 Choose an absolute `DataPath` outside the application folder so that an update of the
-application keeps the keys.
+application keeps the keys. Grant write access to this folder only to its service account and administrators. On Windows the server restricts each key file to its running identity, Local System and local Administrators. The published key ID is derived from the public key and survives restarts.
 
 | Platform | `KeyProtectionPassword` | Files | Protection |
 |---|---|---|---|
