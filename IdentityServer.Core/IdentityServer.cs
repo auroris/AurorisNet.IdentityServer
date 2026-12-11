@@ -331,8 +331,8 @@ namespace IdentityServer
                             return default;
                         }
 
-                        if (client.ClientSecret != null && client.ClientSecret != "*" &&
-                            !SecretMatches(client.ClientSecret, context.Request.ClientSecret))
+                        if (HasRealSecret(client) &&
+                            !SecretMatches(client.ClientSecret!, context.Request.ClientSecret))
                         {
                             logger.LogWarning("Token request rejected: invalid client_secret for client '{ClientId}'. The application's credential must match its IdentityServer:Clients entry; this is not the user's Windows password.",
                                 context.Request.ClientId);

@@ -227,6 +227,7 @@ public sealed class IdentityProviderTests
         var usernameFallbackProvider = new WindowsUserProfileProvider((_, _) =>
         {
             var adUser = new ADUser();
+            adUser.SetCachedProperty(ADProperties.ObjectSid, LdapUserProfileProvider.SidFromString(sid));
             adUser.SetCachedProperty(ADProperties.User.SamAccountName, "alice.sam");
             return adUser;
         });
@@ -239,6 +240,14 @@ public sealed class IdentityProviderTests
             return adUser;
         });
         Assert.Equal("alice", principalFallbackProvider.GetProfile(new(identity), includeGroups: false).DisplayName);
+
+        var missingSid = new WindowsUserProfileProvider((_, _) =>
+        {
+            var user = new ADUser();
+            user.SetCachedProperty(ADProperties.User.SamAccountName, "alice.sam");
+            return user;
+        });
+        Assert.Throws<DirectoryIdentityException>(() => missingSid.GetProfile(new(identity), includeGroups: false));
 
         // Malformed SID is rejected as a directory policy failure before resolving.
         var badSidIdentity = new ClaimsIdentity([

@@ -444,21 +444,23 @@ public sealed class ActiveDirectoryLookup : IDirectoryLookup
         if (domainSid == null) return fallback;
         if (_domainNames.TryGetValue(domainSid, out string? cached)) return cached;
 
-        string? name = null;
         try
         {
             string accountName = identifier.Translate(typeof(NTAccount)).Value;
             int separator = accountName.IndexOf('\\');
-            if (separator > 0) name = accountName[..separator];
+            if (separator > 0)
+            {
+                var name = accountName[..separator];
+                _domainNames.TryAdd(domainSid, name);
+                return name;
+            }
         }
         catch (SystemException ex)
         {
             _logger.LogDebug(ex, "Could not translate Windows security identifier {Sid} to an account name; using the directory's domain label instead. This fallback can differ from the DOMAIN part of a Windows logon name, so check domain connectivity if account names appear incorrect.", sid);
         }
 
-        name ??= fallback;
-        if (name != null) _domainNames.TryAdd(domainSid, name);
-        return name;
+        return fallback;
     }
 
     private static IReadOnlyList<string> GroupNames(IEnumerable<string> distinguishedNames) =>

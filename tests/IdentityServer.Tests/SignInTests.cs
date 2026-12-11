@@ -64,10 +64,13 @@ public sealed class SignInTests
         Assert.True(profiles.IncludedGroups);
     }
 
-    [Fact]
-    public async Task AuthorizationCode_SurvivesAFailedExchange_ThenRedeemsOnce()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("*")]
+    public async Task AuthorizationCode_SurvivesAFailedExchange_ThenRedeemsOnce(string? publicClientSecret)
     {
-        using var host = CreateHost("ActiveDirectory", "Kerberos", new TestProfiles("S-1-5-21-1-2-3-1001"));
+        using var host = CreateHost("ActiveDirectory", "Kerberos", new TestProfiles("S-1-5-21-1-2-3-1001"), clientSecret: publicClientSecret);
         using var client = host.CreateClient(new() { AllowAutoRedirect = false });
         using var authorization = await client.GetAsync(AuthorizeUrl(), TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.Redirect, authorization.StatusCode);

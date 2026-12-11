@@ -66,7 +66,7 @@ internal sealed class WindowsUserProfileProvider : IUserProfileProvider
             return new() { Subject = subject, Username = username, AccountName = account, DisplayName = username, IsLocal = true };
 
         using var user = _resolveUser(subject, account);
-        if (!string.IsNullOrEmpty(user.Sid) && !string.Equals(user.Sid, subject, StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrEmpty(user.Sid) || !string.Equals(user.Sid, subject, StringComparison.OrdinalIgnoreCase))
             throw new DirectoryIdentityException("The resolved Active Directory account SID does not match the authenticated Windows identity.");
 
         string resolvedUsername = !string.IsNullOrWhiteSpace(user.Username) ? user.Username : username;
