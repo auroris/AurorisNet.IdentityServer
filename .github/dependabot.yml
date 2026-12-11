@@ -53,12 +53,6 @@ updates:
     schedule:
       interval: weekly
       day: monday
-    ignore:
-      # Patch and minor updates only. A new major version is rarely compatible (a package's next major usually needs the
-      # next .NET), so it waits for a deliberate upgrade.
-      - dependency-name: "*"
-        update-types:
-          - "version-update:semver-major"
     groups:
       github-actions:
         patterns:
