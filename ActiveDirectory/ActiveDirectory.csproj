@@ -33,7 +33,7 @@
     <InternalsVisibleTo Include="IdentityServer.Directory" />
     <InternalsVisibleTo Include="IdentityServer.Tests" />
     <InternalsVisibleTo Include="IdentityServer.Directory.Tests" />
-    <PackageReference Include="System.DirectoryServices" Version="11.0.0" />
+    <PackageReference Include="System.DirectoryServices" Version="11.0.1" />
     <!-- Ship this project's NuGet-specific README, separate from the repository overview. -->
     <None Update="README.md" Pack="true" PackagePath="/" />
     <None Include="../docs/images/icon-activedirectory.png" Pack="true" PackagePath="/icon.png" Visible="false" />
