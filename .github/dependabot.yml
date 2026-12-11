@@ -38,8 +38,12 @@ updates:
           - minor
           - patch
     ignore:
-      # Stay on the OpenIddict major the code is written against. Major updates of other
-      # packages still open pull requests, but CI leaves them for manual review.
+      # Patch and minor updates only. A new major version is rarely compatible (a package's next major usually needs the
+      # next .NET), so it waits for a deliberate upgrade.
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+      # Stay on the OpenIddict major the code is written against.
       - dependency-name: "OpenIddict*"
         update-types:
           - "version-update:semver-major"
