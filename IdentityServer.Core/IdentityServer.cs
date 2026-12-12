@@ -153,6 +153,142 @@ namespace IdentityServer
         /// <param name="services">The application service collection.</param>
         /// <param name="configuration">The consuming application's configuration.</param>
         public static void Add(IServiceCollection services, IConfiguration configuration)
+            => AddProtocol(services, configuration, options => AddConfiguredClients(options, configuration));
+
+        /// <summary>Registers the protocol with a host's authorization and token request validators in place of configured clients.</summary>
+        public static void Add<TClientRules>(IServiceCollection services, IConfiguration configuration)
+            where TClientRules : class, IOpenIddictServerHandler<ValidateAuthorizationRequestContext>,
+                IOpenIddictServerHandler<ValidateTokenRequestContext>
+            => AddProtocol(services, configuration, options =>
+            {
+                options.AddEventHandler<ValidateAuthorizationRequestContext>(builder => builder.UseSingletonHandler<TClientRules>());
+                options.AddEventHandler<ValidateTokenRequestContext>(builder => builder.UseSingletonHandler<TClientRules>());
+            });
+
+        private static void AddConfiguredClients(OpenIddictServerBuilder options, IConfiguration configuration)
+        {
+            // The client is the application asking for sign-in, not the Windows user. Check
+            // it and the return destination before sending any sign-in result to that location.
+            options.AddEventHandler<ValidateAuthorizationRequestContext>(builder =>
+                builder.UseInlineHandler(context =>
+                {
+                    var logger = GetLogger(context.Transaction.GetHttpRequest()?.HttpContext);
+
+                    var client = FindClient(configuration, context.Request.ClientId);
+                    if (client == null)
+                    {
+                        logger.LogWarning("Authorization request rejected: unknown client_id '{ClientId}'. Match the application's client_id to an entry in IdentityServer:Clients; this identifies the application, not the Windows user.",
+                            context.Request.ClientId);
+                        // invalid_client produces HTTP 401, which IIS turns into another
+                        // Windows challenge even when the user is already authenticated.
+                        context.Reject(
+                            error: Errors.InvalidRequest,
+                            description: "The specified client_id is not valid.");
+                        return default;
+                    }
+
+                    bool hasRealSecret = HasRealSecret(client);
+                    if (context.Request.IsImplicitFlow()
+                        && !(client.AllowImplicitFlow || (!hasRealSecret && configuration.GetValue<bool>("IdentityServer:AllowImplicitFlow"))))
+                    {
+                        logger.LogWarning("Authorization request rejected for client '{ClientId}': implicit flow is not permitted for this client.",
+                            context.Request.ClientId);
+                        context.Reject(
+                            error: Errors.UnauthorizedClient,
+                            description: "Implicit flow is not permitted for this client.");
+                        return default;
+                    }
+
+                    if (context.Request.IsHybridFlow()
+                        && !(client.AllowHybridFlow || (!hasRealSecret && configuration.GetValue<bool>("IdentityServer:AllowHybridFlow"))))
+                    {
+                        logger.LogWarning("Authorization request rejected for client '{ClientId}': hybrid flow is not permitted for this client.",
+                            context.Request.ClientId);
+                        context.Reject(
+                            error: Errors.UnauthorizedClient,
+                            description: "Hybrid flow is not permitted for this client.");
+                        return default;
+                    }
+
+                    if (string.IsNullOrEmpty(context.RedirectUri)
+                        || !Uri.TryCreate(context.RedirectUri, UriKind.Absolute, out Uri? redirectUri)
+                        || !string.IsNullOrEmpty(redirectUri.Fragment)
+                        || (redirectUri.Scheme != Uri.UriSchemeHttp && redirectUri.Scheme != Uri.UriSchemeHttps))
+                    {
+                        logger.LogWarning("Authorization request rejected for client '{ClientId}': redirect_uri is malformed or uses a disallowed scheme.",
+                            context.Request.ClientId);
+                        context.Reject(
+                            error: Errors.InvalidRequest,
+                            description: "The specified redirect_uri is not valid.");
+                        return default;
+                    }
+
+                    if (client.RedirectUris is not null)
+                    {
+                        if (client.RedirectUris.Any(allowed => MatchesConfiguredRedirectUri(redirectUri, allowed)))
+                        {
+                            return default;
+                        }
+
+                        logger.LogWarning("Authorization request rejected for client '{ClientId}': redirect_uri does not match the client's configured RedirectUris.",
+                            context.Request.ClientId);
+                        context.Reject(
+                            error: Errors.InvalidRequest,
+                            description: "The specified redirect_uri is not valid.");
+                        return default;
+                    }
+
+                    if ((configuration.GetSection("IdentityServer:Hosts").Get<string[]>() ?? [])
+                        .Any(hostEntry => MatchesConfiguredHostOrigin(redirectUri, hostEntry)))
+                    {
+                        return default;
+                    }
+
+                    // Log only the origin: callback paths or query strings may contain private data.
+                    logger.LogWarning("Authorization request rejected for client '{ClientId}': redirect_uri origin '{RedirectScheme}://{RedirectHost}:{RedirectPort}' is not in IdentityServer:Hosts. Check the application's callback URL and allow its origin only if it is a trusted destination for sign-in results.",
+                        context.Request.ClientId, redirectUri.Scheme, redirectUri.Host, redirectUri.Port);
+                    context.Reject(
+                        error: Errors.InvalidRequest,
+                        description: "The specified redirect_uri is not valid.");
+                    return default;
+                }));
+
+            // Code flow uses a separate token request to exchange the authorization code.
+            // Authenticate the application here, not the browser's Windows account: a server
+            // application may make this call without forwarding the user's Windows credentials.
+            // A configured ClientSecret of "*" bypasses secret validation; never log secrets/codes.
+            options.AddEventHandler<ValidateTokenRequestContext>(builder =>
+                builder.UseInlineHandler(context =>
+                {
+                    var logger = GetLogger(context.Transaction.GetHttpRequest()?.HttpContext);
+
+                    var client = FindClient(configuration, context.Request.ClientId);
+                    if (client == null)
+                    {
+                        logger.LogWarning("Token request rejected: unknown client_id '{ClientId}'. Use the same registered application client_id for authorization and token exchange; check IdentityServer:Clients.",
+                            context.Request.ClientId);
+                        context.Reject(
+                            error: Errors.InvalidClient,
+                            description: "The specified client_id is not valid.");
+                        return default;
+                    }
+
+                    if (HasRealSecret(client) &&
+                        !SecretMatches(client.ClientSecret!, context.Request.ClientSecret))
+                    {
+                        logger.LogWarning("Token request rejected: invalid client_secret for client '{ClientId}'. The application's credential must match its IdentityServer:Clients entry; this is not the user's Windows password.",
+                            context.Request.ClientId);
+                        context.Reject(
+                            error: Errors.InvalidClient,
+                            description: "The specified client_secret is not valid.");
+                        return default;
+                    }
+
+                    return default;
+                }));
+        }
+
+        private static void AddProtocol(IServiceCollection services, IConfiguration configuration, Action<OpenIddictServerBuilder> registerClients)
         {
             services.TryAddSingleton(TimeProvider.System);
             services.TryAddSingleton<OutstandingAuthorizationCodes>();
@@ -225,125 +361,7 @@ namespace IdentityServer
                     .DisableTransportSecurityRequirement();
                 options.RegisterScopes(Scopes.OpenId, Scopes.Email, Scopes.Profile, Scopes.Roles);
 
-                // The client is the application asking for sign-in, not the Windows user. Check
-                // it and the return destination before sending any sign-in result to that location.
-                options.AddEventHandler<ValidateAuthorizationRequestContext>(builder =>
-                    builder.UseInlineHandler(context =>
-                    {
-                        var logger = GetLogger(context.Transaction.GetHttpRequest()?.HttpContext);
-
-                        var client = FindClient(configuration, context.Request.ClientId);
-                        if (client == null)
-                        {
-                            logger.LogWarning("Authorization request rejected: unknown client_id '{ClientId}'. Match the application's client_id to an entry in IdentityServer:Clients; this identifies the application, not the Windows user.",
-                                context.Request.ClientId);
-                            // invalid_client produces HTTP 401, which IIS turns into another
-                            // Windows challenge even when the user is already authenticated.
-                            context.Reject(
-                                error: Errors.InvalidRequest,
-                                description: "The specified client_id is not valid.");
-                            return default;
-                        }
-
-                        bool hasRealSecret = HasRealSecret(client);
-                        if (context.Request.IsImplicitFlow()
-                            && !(client.AllowImplicitFlow || (!hasRealSecret && configuration.GetValue<bool>("IdentityServer:AllowImplicitFlow"))))
-                        {
-                            logger.LogWarning("Authorization request rejected for client '{ClientId}': implicit flow is not permitted for this client.",
-                                context.Request.ClientId);
-                            context.Reject(
-                                error: Errors.UnauthorizedClient,
-                                description: "Implicit flow is not permitted for this client.");
-                            return default;
-                        }
-
-                        if (context.Request.IsHybridFlow()
-                            && !(client.AllowHybridFlow || (!hasRealSecret && configuration.GetValue<bool>("IdentityServer:AllowHybridFlow"))))
-                        {
-                            logger.LogWarning("Authorization request rejected for client '{ClientId}': hybrid flow is not permitted for this client.",
-                                context.Request.ClientId);
-                            context.Reject(
-                                error: Errors.UnauthorizedClient,
-                                description: "Hybrid flow is not permitted for this client.");
-                            return default;
-                        }
-
-                        if (string.IsNullOrEmpty(context.RedirectUri)
-                            || !Uri.TryCreate(context.RedirectUri, UriKind.Absolute, out Uri? redirectUri)
-                            || !string.IsNullOrEmpty(redirectUri.Fragment)
-                            || (redirectUri.Scheme != Uri.UriSchemeHttp && redirectUri.Scheme != Uri.UriSchemeHttps))
-                        {
-                            logger.LogWarning("Authorization request rejected for client '{ClientId}': redirect_uri is malformed or uses a disallowed scheme.",
-                                context.Request.ClientId);
-                            context.Reject(
-                                error: Errors.InvalidRequest,
-                                description: "The specified redirect_uri is not valid.");
-                            return default;
-                        }
-
-                        if (client.RedirectUris is not null)
-                        {
-                            if (client.RedirectUris.Any(allowed => MatchesConfiguredRedirectUri(redirectUri, allowed)))
-                            {
-                                return default;
-                            }
-
-                            logger.LogWarning("Authorization request rejected for client '{ClientId}': redirect_uri does not match the client's configured RedirectUris.",
-                                context.Request.ClientId);
-                            context.Reject(
-                                error: Errors.InvalidRequest,
-                                description: "The specified redirect_uri is not valid.");
-                            return default;
-                        }
-
-                        if ((configuration.GetSection("IdentityServer:Hosts").Get<string[]>() ?? [])
-                            .Any(hostEntry => MatchesConfiguredHostOrigin(redirectUri, hostEntry)))
-                        {
-                            return default;
-                        }
-
-                        // Log only the origin: callback paths or query strings may contain private data.
-                        logger.LogWarning("Authorization request rejected for client '{ClientId}': redirect_uri origin '{RedirectScheme}://{RedirectHost}:{RedirectPort}' is not in IdentityServer:Hosts. Check the application's callback URL and allow its origin only if it is a trusted destination for sign-in results.",
-                            context.Request.ClientId, redirectUri.Scheme, redirectUri.Host, redirectUri.Port);
-                        context.Reject(
-                            error: Errors.InvalidRequest,
-                            description: "The specified redirect_uri is not valid.");
-                        return default;
-                    }));
-
-                // Code flow uses a separate token request to exchange the authorization code.
-                // Authenticate the application here, not the browser's Windows account: a server
-                // application may make this call without forwarding the user's Windows credentials.
-                // A configured ClientSecret of "*" bypasses secret validation; never log secrets/codes.
-                options.AddEventHandler<ValidateTokenRequestContext>(builder =>
-                    builder.UseInlineHandler(context =>
-                    {
-                        var logger = GetLogger(context.Transaction.GetHttpRequest()?.HttpContext);
-
-                        var client = FindClient(configuration, context.Request.ClientId);
-                        if (client == null)
-                        {
-                            logger.LogWarning("Token request rejected: unknown client_id '{ClientId}'. Use the same registered application client_id for authorization and token exchange; check IdentityServer:Clients.",
-                                context.Request.ClientId);
-                            context.Reject(
-                                error: Errors.InvalidClient,
-                                description: "The specified client_id is not valid.");
-                            return default;
-                        }
-
-                        if (HasRealSecret(client) &&
-                            !SecretMatches(client.ClientSecret!, context.Request.ClientSecret))
-                        {
-                            logger.LogWarning("Token request rejected: invalid client_secret for client '{ClientId}'. The application's credential must match its IdentityServer:Clients entry; this is not the user's Windows password.",
-                                context.Request.ClientId);
-                            context.Reject(
-                                error: Errors.InvalidClient,
-                                description: "The specified client_secret is not valid.");
-                            return default;
-                        }
-
-                        return default;
-                    }));
+                registerClients(options);
 
                 // Scopes are the claim categories the client requests. Negotiate proves identity first;
                 // directory lookup then supplies the requested facts. Success at one step does not
