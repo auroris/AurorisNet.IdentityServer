@@ -305,6 +305,40 @@ public sealed class HostTests
     }
 
     [Fact]
+    public async Task EmptyRedirectUrisList_RefusesEveryRedirect_WhileAClientWithoutTheListFallsBackToHosts()
+    {
+        // Settings as a deployment writes them: a JSON file, where "RedirectUris": [] is a list with no entry.
+        const string json = """
+            {
+              "IdentityServer": {
+                "Hosts": [ "https://app.example" ],
+                "Clients": [
+                  { "ClientId": "host-client" },
+                  { "ClientId": "closed-client", "RedirectUris": [] },
+                  { "ClientId": "null-client", "RedirectUris": null },
+                  { "ClientId": "pinned-client", "RedirectUris": [ "https://app.example/signin-oidc" ] }
+                ]
+              }
+            }
+            """;
+        using var factory = new IdentityServerFactory("https://app.example", "host-client");
+        using var host = factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
+            configuration.AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(json)))));
+        using HttpClient client = host.CreateClient();
+
+        // Without the list, and with a JSON null in its place, the client's redirects are checked against Hosts.
+        await AssertAuthorization(client, "host-client", "https://app.example/callback", HttpStatusCode.Unauthorized);
+        await AssertAuthorization(client, "null-client", "https://app.example/callback", HttpStatusCode.Unauthorized);
+
+        // An empty list allows no redirect at all; it does not fall back to Hosts.
+        await AssertAuthorization(client, "closed-client", "https://app.example/callback", HttpStatusCode.BadRequest);
+        await AssertAuthorization(client, "closed-client", "https://app.example/", HttpStatusCode.BadRequest);
+
+        await AssertAuthorization(client, "pinned-client", "https://app.example/signin-oidc", HttpStatusCode.Unauthorized);
+        await AssertAuthorization(client, "pinned-client", "https://app.example/callback", HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task RouteNamingItsOwnScheme_GetsThatSchemesChallenge_NotNegotiate()
     {
         using var host = new IdentityServerFactory("https://base.example/", "base-client");

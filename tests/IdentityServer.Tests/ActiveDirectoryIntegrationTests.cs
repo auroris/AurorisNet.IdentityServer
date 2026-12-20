@@ -49,10 +49,9 @@ internal static class LiveDirectory
 /// <remarks>
 /// Test sequence:
 ///   1. Find the currently signed-in user account.
-///   2. Retrieve the groups that user belongs to.
-///   3. Pick the first group and enumerate its members.
-///   4. Pick a member from that group and search for it via DirectorySearch.
-///   5. A property left out of the search reads as empty until Bind() (the relaxed contract).
+///   2. Retrieve the groups that user belongs to, enumerate their members, pick a member that is
+///      a user and search for it via DirectorySearch. Skipped for an account that lists no group.
+///   3. A property left out of the search reads as empty until Bind() (the relaxed contract).
 /// </remarks>
 [Trait("Category", "LiveDirectory")]
 public class ActiveDirectoryIntegrationTests(ITestOutputHelper output)
@@ -65,63 +64,25 @@ public class ActiveDirectoryIntegrationTests(ITestOutputHelper output)
         LiveDirectory.SkipUnlessAvailable();
         using var user = new ADUser(LiveDirectory.CurrentUserName);
 
-        Assert.NotNull(user);
         Assert.Equal(LiveDirectory.CurrentUserName, user.Username, ignoreCase: true);
 
         output.WriteLine($"Found user: {user.Username} ({user.DisplayName})");
     }
 
-    // ── Test 2: the user belongs to at least one group ───────────────────────
-
-    [Fact]
-    public void CurrentUser_Groups_AreNonEmpty()
-    {
-        LiveDirectory.SkipUnlessAvailable();
-        using var user = new ADUser(LiveDirectory.CurrentUserName);
-
-        List<string> groups = user.Groups;
-
-        Assert.NotNull(groups);
-        Assert.NotEmpty(groups);
-
-        output.WriteLine($"User belongs to {groups.Count} group(s).");
-        output.WriteLine($"First group DN: {groups[0]}");
-    }
-
-    // ── Test 3: the first group has at least one member ──────────────────────
-
-    [Fact]
-    public void FirstGroup_Members_AreNonEmpty()
-    {
-        LiveDirectory.SkipUnlessAvailable();
-        using var user = new ADUser(LiveDirectory.CurrentUserName);
-        List<string> groupDns = user.Groups;
-        Assert.NotEmpty(groupDns);
-
-        string groupDn = groupDns[0];
-        output.WriteLine($"Testing group: {groupDn}");
-
-        using var group = new ADGroup(groupDn);
-        List<ADGroup.Membership> members = group.Members;
-
-        Assert.NotNull(members);
-        Assert.NotEmpty(members);
-
-        output.WriteLine($"Group has {members.Count} member(s). First CN: {members[0].DisplayName}");
-    }
-
-    // ── Test 4: a member of that group can be found via DirectorySearch ───────
+    // ── Test 2: a user member of one of the user's groups can be found via DirectorySearch ──
 
     [Fact]
     public void FirstGroupUserMember_CanBeFoundByDirectorySearch()
     {
         LiveDirectory.SkipUnlessAvailable();
 
-        // Walk the user's groups until we find one that contains at least one user member.
         using var user = new ADUser(LiveDirectory.CurrentUserName);
         List<string> groupDns = user.Groups;
-        Assert.NotEmpty(groupDns);
+        // memberOf leaves out the primary group, so an account in no other group lists none.
+        Assert.SkipWhen(groupDns.Count == 0, $"{LiveDirectory.CurrentUserName} lists no group besides its primary group; this test needs an account with a direct group membership.");
+        output.WriteLine($"User belongs to {groupDns.Count} group(s). First group DN: {groupDns[0]}");
 
+        // Walk the user's groups until we find one that contains at least one user member.
         string? memberCn = null;
         string? chosenGroup = null;
 
@@ -155,7 +116,7 @@ public class ActiveDirectoryIntegrationTests(ITestOutputHelper output)
         output.WriteLine($"DirectorySearch located member as: {found.Name}");
     }
 
-    // ── Test 5: a property left out of the search reads as empty until Bind() ─
+    // ── Test 3: a property left out of the search reads as empty until Bind() ─
 
     [Fact]
     public void SearchResult_UnloadedProperty_IsEmptyUntilBind()

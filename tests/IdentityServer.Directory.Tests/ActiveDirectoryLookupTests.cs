@@ -193,12 +193,19 @@ public class ActiveDirectoryLookupTests
     [InlineData(DirectoryScope.Global, "global people search using Directory:UserRootGlobal (")]
     public async Task UnreachableDirectory_ReportsTheSearchAndItsSetting(DirectoryScope scope, string expectedContext)
     {
-        // .invalid never resolves (RFC 2606), so this fails the same way on and off a domain.
+        // .invalid never resolves (RFC 2606), so on Windows this fails the same way on and off a domain.
         const string root = "LDAP://directory.invalid/DC=directory,DC=invalid";
         var options = new DirectoryOptions { UserRoot = root, UserRootGlobal = root };
 
         var failure = await Assert.ThrowsAsync<DirectoryUnavailableException>(() => Lookup(options).SearchUsersAsync("smith", scope: scope, cancellationToken: TestContext.Current.CancellationToken));
 
+        // On Windows the directory was asked and did not answer. Elsewhere System.DirectoryServices
+        // refuses to run before any directory is named, so there this proves only that a lookup that
+        // cannot run is reported with the search and its setting.
+        if (OperatingSystem.IsWindows())
+            Assert.IsAssignableFrom<COMException>(failure.InnerException);
+        else
+            Assert.IsType<PlatformNotSupportedException>(failure.InnerException);
         Assert.Contains(expectedContext, failure.Message);
         Assert.Contains($"0x{failure.InnerException!.HResult:X8}", failure.Message);
         Assert.DoesNotContain("smith", failure.Message);
