@@ -289,7 +289,7 @@ Request `openid` and the other scopes the application needs.
 | `openid` | Name | `Name` | The display name. |
 | `profile` | Account name | `WindowsAccountName` | `DOMAIN\user` on Windows. With an LDAP provider, the Kerberos principal, or `NETBIOS\user` when `Directory:NetbiosDomain` is set. |
 | `profile` | Given name, surname, phone | `GivenName`, `Surname`, `HomePhone` | The directory's `givenName`, `sn` and `telephoneNumber`, when they have a value. |
-| `email` | Email | `Email` | The directory's `mail` attribute, or `username@localhost` when it is empty. |
+| `email` | Email | `Email` | The directory's `mail` attribute. When it is empty, the subject with `@localhost`, such as `S-1-5-21-1-2-3-1001@localhost`. A subject with characters other than letters, digits, `-` and `_` is replaced by its SHA-256 digest in hexadecimal. |
 | `roles` | Role | `Role` | One claim for each direct group that matches `Groups`. |
 
 A local Windows account gets `sub`, its user name as the display name, its account name and the
