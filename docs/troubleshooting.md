@@ -25,7 +25,7 @@ Messages in the order a sign-in produces them:
 
 | Message | Level | Meaning |
 |---|---|---|
-| `Authorization request rejected` | Warning | The `client_id` is not in `Clients`, or the callback's hostname is not in `Hosts`. The message names which. |
+| `Authorization request rejected` | Warning | The `client_id` is not in `Clients`, the callback is not allowed by `Hosts` or by the client's `RedirectUris`, or the client asked for a flow that is turned off. The message names which. |
 | `Issuing Negotiate challenge` | Debug | The server asked the browser for a ticket. One per sign-in is normal. Many in a row with nothing after them mean the browser does not complete the exchange. |
 | `ProxyKerberos request has no verified principal` | Warning | In `ProxyKerberos` mode, the request arrived without the proxy's identity header. The browser gets `403`. |
 | `Browser authentication failed` | Warning | The Negotiate exchange or the proxy check failed. The application receives `access_denied`. |
@@ -135,8 +135,9 @@ characters.
 ## Application and token problems
 
 **Authorization is rejected with `invalid_request` for `client_id` or `redirect_uri`.**
-The client ID is not in `Clients`, or the callback's hostname is not in `Hosts`. The log names
-the check and the host.
+The client ID is not in `Clients`, or the callback's scheme, host and port are not in `Hosts`,
+or the callback is not one of the client's `RedirectUris`. The log names the check and, for
+`Hosts`, the origin it refused.
 
 **The application receives a code, but the token request fails.**
 The request must carry the `client_id`, the exact callback URL and the PKCE verifier of the

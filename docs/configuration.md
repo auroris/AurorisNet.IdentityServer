@@ -155,6 +155,17 @@ Client IDs are compared without regard to case. Secrets are compared exactly.
 with a `ClientId` of `"*"` matches any client ID, and a `ClientSecret` of `"*"` accepts any
 secret.
 
+An entry can also hold:
+
+| Member | Default | What it does |
+|---|---|---|
+| `RedirectUris` | none | The exact callback URLs of this client. With the list, a `redirect_uri` must equal one entry in scheme, host, port, path and query, and `Hosts` is not consulted for this client. An empty list (`[]`) allows no callback at all. Leave the member out to use `Hosts`. |
+
+```json
+{ "ClientId": "my-server-app", "ClientSecret": "replace-with-a-generated-secret",
+  "RedirectUris": [ "https://app.example.com/signin-oidc" ] }
+```
+
 ### `Hosts`
 
 Where sign-in results may be sent. Write each entry as an origin, such as
@@ -162,11 +173,13 @@ Where sign-in results may be sent. Write each entry as an origin, such as
 
 | Used for | What is compared |
 |---|---|
-| The `redirect_uri` of an authorization request | The hostname only. `https://app.example.com` also allows other ports and paths on that host. |
-| CORS, for browser applications that call the token endpoint | Scheme, host and port. For a callback on port 8443, list `https://app.example.com:8443`. |
+| The `redirect_uri` of an authorization request, for a client without `RedirectUris` | Scheme, host and port. `https://app.example.com` allows any path on that origin, and no other port. An entry for this machine written without a port, such as `http://localhost`, allows any port, for development. |
+| CORS, for browser applications that call the token endpoint | The entry's scheme, host and port. For an application on port 8443, list `https://app.example.com:8443`. |
 
-All clients share the list. With no entries, the server rejects every authorization request.
-Configure the exact callback URL in the application.
+All clients without their own `RedirectUris` share the list. With no entries, the server rejects
+every authorization request of such a client. Configure the exact callback URL in the
+application. A client's `RedirectUris` do not add to CORS: a browser application still needs its
+origin in `Hosts`.
 
 ## Roles from groups
 

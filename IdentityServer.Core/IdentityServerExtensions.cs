@@ -89,9 +89,9 @@ public static class IdentityServerExtensions
             logger.LogInformation("IdentityServer:ServerUri is {ServerUri}; clients must use this issuer when validating tokens.", serverUri);
 
         if (hosts.Length == 0)
-            logger.LogWarning("IdentityServer:Hosts is empty: all authorization redirects will be rejected. Add the trusted application callback origins so the server knows where sign-in results may be sent.");
+            logger.LogWarning("IdentityServer:Hosts is empty: every authorization redirect is rejected, except for a client that lists its own RedirectUris. Add the trusted application callback origins so the server knows where sign-in results may be sent.");
         else
-            logger.LogInformation("IdentityServer:Hosts is {Hosts}. Redirect checks compare host names only; browser cross-origin requests (CORS) use the configured scheme, host and port.", string.Join(", ", hosts));
+            logger.LogInformation("IdentityServer:Hosts is {Hosts}. Redirect checks compare scheme, host and port (any port for a loopback entry written without one) and allow any path; a client that lists RedirectUris is checked against those instead. Browser cross-origin requests (CORS) are answered for each entry's scheme, host and port.", string.Join(", ", hosts));
 
         if (!configuration.GetSection("IdentityServer:Groups").GetChildren().Any())
             logger.LogInformation("IdentityServer:Groups is empty: no directory groups will become role claims, even when a client requests the roles scope. Configure group-name patterns if applications need roles for access decisions.");

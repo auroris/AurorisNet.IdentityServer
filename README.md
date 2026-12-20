@@ -53,8 +53,8 @@ dotnet run --project IdentityServer.csproj --no-launch-profile -- --urls http://
 | Setting | Default | Effect |
 |---|---|---|
 | `ServerUri` | `*` | Public issuer URL (set explicitly in production). |
-| `Hosts` | none | Allowed callback/CORS origins (**hostname match only**; empty rejects all requests). |
-| `Clients` | none | Allowed `ClientId` / optional `ClientSecret` entries (empty allows any client ID). |
+| `Hosts` | none | Allowed callback/CORS origins, matched on scheme, host and port (empty rejects every callback of a client without `RedirectUris`). |
+| `Clients` | none | Allowed `ClientId` entries with an optional `ClientSecret` and optional exact `RedirectUris` (empty allows any client ID). |
 | `Groups` | none | Regexes matching direct group CNs emitted as `role` claims. |
 | `PersistKeys` / `DataPath` | `false` / `keys` | Persist signing/encryption keys (`KeyProtectionPassword` required on Linux; DPAPI on Windows). |
 | `Authentication:Mode` | `Auto` | `Negotiate`, `Kerberos`, or `ProxyKerberos`. |

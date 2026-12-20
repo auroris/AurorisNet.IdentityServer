@@ -8,8 +8,9 @@ sequence, the credentials involved and what the server stores.
 
 1. The person opens a protected page. The application redirects the browser to
    `/connect/authorize` with its `client_id`, callback URL and scopes.
-2. IdentityServer checks the `client_id` against `Clients` and the callback's hostname against
-   `Hosts`. It rejects an unknown client or host before any authentication starts.
+2. IdentityServer checks the `client_id` against `Clients`, and the callback's scheme, host and
+   port against `Hosts` or the whole callback against the client's own `RedirectUris`. It rejects
+   an unknown client or callback before any authentication starts.
 3. IdentityServer answers `401` with `WWW-Authenticate: Negotiate`. A browser that trusts the
    hostname and holds a Kerberos ticket repeats the request with the ticket, over HTTP/1.1. Under
    IIS, IIS performs this exchange. Behind Apache or Nginx, the proxy performs it and passes the

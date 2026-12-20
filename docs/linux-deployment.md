@@ -413,8 +413,8 @@ describes. Keep the file owned by root with mode 0600.
 In `appsettings.json`:
 
 - Replace the example client and callback host. **The redirect check on `Hosts` compares the
-  hostname only**, and all clients share the list, so set the exact callback URL in the
-  application.
+  scheme, host and port and allows any path**, and all clients share the list, so set the exact
+  callback URL in the application, or give a client its own `RedirectUris`.
 - **Keep an explicit `Clients` list.** An empty list or a `*` entry accepts any client ID.
 - Keep `AllowedHosts` set to the identity hostname.
 - To issue roles, fill the empty `Groups` list with narrow regular expressions on group common

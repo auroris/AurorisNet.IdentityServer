@@ -78,8 +78,8 @@ server at `https://identity.example.com` and an application at `https://app.exam
 - **`PersistKeys` and `DataPath`** keep the token keys through an application pool recycle, so
   issued tokens can still be validated. A sign-in interrupted by a recycle needs a fresh code.
   Machine-scoped DPAPI protects the files on this server.
-- **`Hosts`** lists where sign-in results may be sent. **The redirect check compares the hostname
-  only.**
+- **`Hosts`** lists where sign-in results may be sent. **The redirect check compares the scheme,
+  host and port, and allows any path.** Give a client `RedirectUris` to pin its exact callbacks.
 - **`Clients`** lists the applications that may request sign-in. Add a `ClientSecret` for a
   server-side application. **An empty list accepts any client ID.**
 - **`Groups`** is a list of regular expressions. A person's direct group becomes a `role` claim
