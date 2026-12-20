@@ -86,10 +86,35 @@ public class DirectoryIdTests
     [InlineData(@"\jsmith")]
     [InlineData(@"EXAMPLE\")]
     [InlineData(@"A\B\C")]
+    [InlineData(@"A\B/C")]
+    [InlineData("A/B/C")]
     [InlineData("S-1-5-21-x")]
     [InlineData("*")]
     public void Malformed_IsRefused(string value)
     {
+        Assert.Throws<DirectoryQueryException>(() => DirectoryId.Parse(value, allowAccountName: true));
+    }
+
+    [Fact]
+    public void AccountName_IsTrimmed_AndRefusedBeyondTheLengthLimit()
+    {
+        DirectoryId id = DirectoryId.Parse("  EXAMPLE\\jsmith\t", allowAccountName: true);
+        Assert.Equal("EXAMPLE", id.Domain);
+        Assert.Equal("jsmith", id.Value);
+
+        string longest = "EXAMPLE\\" + new string('j', DirectoryQuery.MaxQueryLength - "EXAMPLE\\".Length);
+        Assert.True(DirectoryId.TryParse(longest, allowAccountName: true, out _));
+        Assert.False(DirectoryId.TryParse(longest + "j", allowAccountName: true, out _));
+        Assert.Throws<DirectoryQueryException>(() => DirectoryId.Parse(longest + "j", allowAccountName: true));
+    }
+
+    [Theory]
+    [InlineData("S-1-5-21-4294967296")]
+    [InlineData("S-1-5-21-9999999999-1-2-1001")]
+    public void Sid_WithASubAuthorityNoSidCanHold_IsRefused(string value)
+    {
+        Platform.SkipUnlessWindows();
+        Assert.False(DirectoryId.TryParse(value, allowAccountName: true, out _));
         Assert.Throws<DirectoryQueryException>(() => DirectoryId.Parse(value, allowAccountName: true));
     }
 }

@@ -1,3 +1,4 @@
+using ActiveDirectory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -46,12 +47,33 @@ public class DirectoryOptionsTests
         Assert.Equal(100, directory.MaxGroupMembers);
     }
 
-    private static ServiceProvider Build(IConfiguration configuration)
+    [Fact]
+    public void RegisteredUserFilter_AppliesToTheLookupsPeopleSearches()
+    {
+        using ServiceProvider services = Build(new ConfigurationBuilder().Build(),
+            registrations => registrations.AddSingleton<IDirectoryUserFilter, MailboxFilter>());
+
+        var lookup = Assert.IsType<ActiveDirectoryLookup>(services.GetRequiredService<IDirectoryLookup>());
+        DirectorySearch search = lookup.CreatePeopleSearch(new DirectoryOptions(), [], DirectoryScope.Local, includeDisabled: false);
+
+        Assert.EndsWith("(mail=*)", search.AdditionalFilter);
+        Assert.Contains("msExchHideFromAddressLists", search.PropertiesToLoad);
+    }
+
+    private sealed class MailboxFilter : IDirectoryUserFilter
+    {
+        public IReadOnlyList<string> AdditionalProperties => ["msExchHideFromAddressLists"];
+        public string LdapFilter => "(mail=*)";
+        public bool IsIncluded(ADUser user) => true;
+    }
+
+    private static ServiceProvider Build(IConfiguration configuration, Action<IServiceCollection>? register = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton(configuration);
         services.AddLogging();
         services.AddOptions<DirectoryOptions>().BindConfiguration(DirectoryOptions.SectionName);
+        register?.Invoke(services);
         services.AddSingleton<IDirectoryLookup, ActiveDirectoryLookup>();
         return services.BuildServiceProvider();
     }

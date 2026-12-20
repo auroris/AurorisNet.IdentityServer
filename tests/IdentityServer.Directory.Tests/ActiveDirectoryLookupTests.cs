@@ -91,6 +91,27 @@ public class ActiveDirectoryLookupTests
         Assert.Null(ActiveDirectoryLookup.AttributesOf(user, []));
     }
 
+    [Fact]
+    public void Attributes_HoldRequestedValues_TrimmedAndKeyedIgnoringCase()
+    {
+        using var user = new ADUser();
+        user.SetCachedProperty("extensionAttribute1", " A-1 ");
+        user.SetCachedProperty("extensionAttribute2", "   ");
+
+        var attributes = ActiveDirectoryLookup.AttributesOf(user, ["extensionAttribute1", "EXTENSIONATTRIBUTE1", " ", "extensionAttribute2", "missing"]);
+
+        Assert.NotNull(attributes);
+        var only = Assert.Single(attributes);
+        Assert.Equal("extensionAttribute1", only.Key);
+        Assert.Equal("A-1", only.Value);
+        Assert.Equal("A-1", attributes["EXTENSIONATTRIBUTE1"]);
+
+        // Asking for attributes that have no value gives an empty set, which differs from not asking.
+        var none = ActiveDirectoryLookup.AttributesOf(user, ["missing"]);
+        Assert.NotNull(none);
+        Assert.Empty(none);
+    }
+
     private sealed class StaffFilter : IDirectoryUserFilter
     {
         public IReadOnlyList<string> AdditionalProperties => ["employeeType"];
@@ -143,6 +164,18 @@ public class ActiveDirectoryLookupTests
     }
 
     [Fact]
+    public async Task GroupListing_IsValidatedBeforeTheDirectoryIsAsked()
+    {
+        // The longest accepted name, then one character more.
+        string longName = new('g', DirectoryQuery.MaxQueryLength + 1);
+        var tooLong = await Assert.ThrowsAsync<DirectoryQueryException>(() => Lookup().ListGroupMembersAsync(longName, cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Contains("256", tooLong.Message);
+
+        // A listing across the whole directory may have no search term, but not one that is too short.
+        await Assert.ThrowsAsync<DirectoryQueryException>(() => Lookup().ListGroupMembersAsync("Staff", query: "j", scope: DirectoryScope.Global, cancellationToken: TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task Cancellation_IsHonouredBeforeTheQuery()
     {
         using var cancelled = new CancellationTokenSource();
@@ -178,5 +211,14 @@ public class ActiveDirectoryLookupTests
         Assert.Contains("global people search using Directory:UserRootGlobal (0x8007202B)", failure.Message);
         Assert.Contains(referral.Message, failure.Message);
         Assert.Contains("intended domain", failure.Message);
+    }
+
+    [Fact]
+    public void FailureDetailWithoutASearchBase_NamesThePurposeAlone()
+    {
+        var failure = ActiveDirectoryLookup.DescribeFailure(new InvalidOperationException("The directory returned an unexpected type."), "directory lookup", null);
+
+        Assert.Contains("during directory lookup (0x", failure.Message);
+        Assert.DoesNotContain(" using ", failure.Message);
     }
 }

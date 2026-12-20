@@ -87,6 +87,23 @@ public sealed class IdentityProviderTests
     }
 
     [Theory]
+    [InlineData("1")]
+    [InlineData("120")]
+    public void DirectoryTimeout_AcceptsItsBounds(string seconds)
+    {
+        var options = IdentityProviderOptions.Read(LdapConfiguration("FreeIpa", ("IdentityServer:Directory:TimeoutSeconds", seconds)));
+        Assert.Equal(int.Parse(seconds), options.TimeoutSeconds);
+    }
+
+    [Fact]
+    public void ExplicitWindowsProvider_OffWindows_FailsAtStartup()
+    {
+        var error = Assert.Throws<InvalidOperationException>(() => IdentityProviderOptions.Read(
+            Configuration(("IdentityServer:Directory:Provider", "Windows")), isWindows: false));
+        Assert.Contains("requires Windows", error.Message);
+    }
+
+    [Theory]
     [InlineData("Server", "ldaps://directory.example.com:636")]
     [InlineData("BindDn", "cn=reader,dc=example,dc=com")]
     [InlineData("UserBaseDn", "ou=People,dc=example,dc=com")]
@@ -254,6 +271,88 @@ public sealed class IdentityProviderTests
             new Claim(ClaimTypes.Name, "alice@corp.example.com"),
             new Claim(ClaimTypes.PrimarySid, "S-1-5-21-not-a-sid>/../")], "Kerberos");
         Assert.Throws<DirectoryIdentityException>(() => provider.GetProfile(new(badSidIdentity), includeGroups: false));
+    }
+
+    [Fact]
+    public void WindowsUserProfileProvider_RefusesADirectoryAccountWithAnotherSid()
+    {
+        if (!OperatingSystem.IsWindows()) Assert.Skip("Windows provider requires Windows.");
+        var provider = new WindowsUserProfileProvider((_, _) =>
+        {
+            // A name lookup that lands on another account, as a recycled user name does.
+            var user = new ADUser();
+            user.SetCachedProperty(ADProperties.ObjectSid, LdapUserProfileProvider.SidFromString("S-1-5-21-10-20-30-2002"));
+            user.SetCachedProperty(ADProperties.User.SamAccountName, "alice");
+            user.SetCachedProperty(ADProperties.User.Email, "other.alice@example.com");
+            return user;
+        });
+        var identity = new ClaimsIdentity([
+            new Claim(ClaimTypes.Name, "CORP\\alice"),
+            new Claim(ClaimTypes.PrimarySid, "S-1-5-21-10-20-30-1001")], "Kerberos");
+
+        var error = Assert.Throws<DirectoryIdentityException>(() => provider.GetProfile(new(identity), includeGroups: false));
+        Assert.Contains("does not match", error.Message);
+    }
+
+    [Fact]
+    public void WindowsUserProfileProvider_RequiresAnAuthenticatedPrincipalWithAPrimarySid()
+    {
+        if (!OperatingSystem.IsWindows()) Assert.Skip("Windows provider requires Windows.");
+        var provider = new WindowsUserProfileProvider((_, _) => throw new Exception("The directory must not be read"));
+
+        var unauthenticated = new ClaimsIdentity([
+            new Claim(ClaimTypes.Name, "CORP\\alice"),
+            new Claim(ClaimTypes.PrimarySid, "S-1-5-21-10-20-30-1001")]);
+        Assert.Throws<DirectoryIdentityException>(() => provider.GetProfile(new(unauthenticated), includeGroups: false));
+
+        var withoutSid = new ClaimsIdentity([new Claim(ClaimTypes.Name, "CORP\\alice")], "Kerberos");
+        var error = Assert.Throws<DirectoryIdentityException>(() => provider.GetProfile(new(withoutSid), includeGroups: false));
+        Assert.Contains("primary SID", error.Message);
+    }
+
+    [Fact]
+    public void SyntheticEmail_UsesASafeSubjectAsIs_AndADigestOfAnyOther()
+    {
+        Assert.Equal("S-1-5-21-1-2-3-1001@localhost", ProfileClaims.SynthesizeLocalEmail("S-1-5-21-1-2-3-1001"));
+        Assert.Equal("81f8a447-5bdd-4f57-9e35-678912302922@localhost", ProfileClaims.SynthesizeLocalEmail(" 81f8a447-5bdd-4f57-9e35-678912302922 "));
+
+        // A subject that could change the address is replaced by its SHA-256, so it stays one local part
+        // and the same subject keeps the same address from one release to the next.
+        Assert.Equal("dc0879453dee40f5288a8991045286c29ac19bbd15d5be61516a02945e3e21f2@localhost", ProfileClaims.SynthesizeLocalEmail("alice@evil.example"));
+        Assert.Equal("20d880d2eaa36b880e5e46cca97b3507ec658deea7ff5c898e80352c0b4c002b@localhost", ProfileClaims.SynthesizeLocalEmail("Zo\u00eb Smith"));
+        Assert.NotEqual(ProfileClaims.SynthesizeLocalEmail("alice@evil.example"), ProfileClaims.SynthesizeLocalEmail("alice@evil.example."));
+    }
+
+    [Fact]
+    public void Claims_FillAMissingEmailFromTheSubject_AndRefuseAProfileWithoutOne()
+    {
+        var profile = new UserProfile { Subject = "stable-id", Username = "alice", AccountName = "alice@EXAMPLE.COM", DisplayName = "Alice", Email = " " };
+        var claims = ProfileClaims.Create(profile, [Scopes.OpenId, Scopes.Email], []);
+        Assert.Equal("stable-id@localhost", claims.FindFirst(ClaimTypes.Email)?.Value);
+
+        Assert.Throws<InvalidOperationException>(() => ProfileClaims.Create(profile with { Subject = " " }, [Scopes.OpenId], []));
+    }
+
+    [Fact]
+    public void ProfileScope_AddsNameAndPhoneClaimsOnlyWhenTheDirectoryHasThem()
+    {
+        var profile = new UserProfile
+        {
+            Subject = "stable-id", Username = "alice", AccountName = "EXAMPLE\\alice", DisplayName = "Alice",
+            GivenName = "Alice", TelephoneNumber = "555-0100"
+        };
+        var claims = ProfileClaims.Create(profile, [Scopes.OpenId, Scopes.Profile], []);
+        Assert.Equal("EXAMPLE\\alice", claims.FindFirst(ClaimTypes.WindowsAccountName)?.Value);
+        Assert.Equal("Alice", claims.FindFirst(ClaimTypes.GivenName)?.Value);
+        Assert.Equal("555-0100", claims.FindFirst(ClaimTypes.HomePhone)?.Value);
+        Assert.Null(claims.FindFirst(ClaimTypes.Surname));
+        Assert.Null(claims.FindFirst(ClaimTypes.Email));
+
+        // The same facts stay out of a token whose application did not ask for the profile.
+        var withoutProfile = ProfileClaims.Create(profile, [Scopes.OpenId, Scopes.Email], []);
+        Assert.Null(withoutProfile.FindFirst(ClaimTypes.WindowsAccountName));
+        Assert.Null(withoutProfile.FindFirst(ClaimTypes.GivenName));
+        Assert.Null(withoutProfile.FindFirst(ClaimTypes.HomePhone));
     }
 
     [Fact]

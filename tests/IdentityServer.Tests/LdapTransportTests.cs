@@ -121,7 +121,116 @@ public sealed class LdapTransportTests
         Assert.Equal(1, searches);
     }
 
-    private static byte[] Entry(int messageId, string dn)
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GroupSearch_FollowsThePagingCookie_AndFailsWhenTheDirectoryIgnoresPaging(bool directoryPages)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var options = IdentityProviderOptions.Read(IdentityProviderTests.LdapConfiguration());
+        var provider = new LdapUserProfileProvider(options, () =>
+        {
+            var connection = new LdapConnection(new LdapDirectoryIdentifier("127.0.0.1", port))
+            {
+                AuthType = AuthType.Anonymous, Timeout = TimeSpan.FromSeconds(5)
+            };
+            connection.SessionOptions.ProtocolVersion = 3;
+            return new LdapSearch(connection);
+        });
+        UserProfile? profile = null;
+        var lookup = Task.Run(() => Record.Exception(() => { profile = provider.GetProfile(IdentityProviderTests.Principal(), true); }), timeout.Token);
+
+        using TcpClient client = await listener.AcceptTcpClientAsync(timeout.Token);
+        using NetworkStream stream = client.GetStream();
+        var cookies = new List<string>();
+        int pages = directoryPages ? 2 : 1;
+        while (cookies.Count < pages)
+        {
+            var message = new AsnReader(await ReadMessage(stream, timeout.Token), AsnEncodingRules.BER).ReadSequence();
+            int id = (int)message.ReadInteger();
+            Asn1Tag operation = message.PeekTag();
+            if (operation.HasSameClassAndValue(new Asn1Tag(TagClass.Application, 0)))
+            {
+                await stream.WriteAsync(Response(id, 1, ResultCode.Success), timeout.Token);
+                continue;
+            }
+            Assert.True(operation.HasSameClassAndValue(new Asn1Tag(TagClass.Application, 3)), operation.ToString());
+            var search = message.ReadSequence(operation);
+            search.ReadOctetString();
+            search.ReadEnumeratedBytes();
+            search.ReadEnumeratedBytes();
+            if ((int)search.ReadInteger() == 2)
+            {
+                // The size-limited user search comes first and finds one person.
+                await stream.WriteAsync(Entry(id, "uid=alice,cn=users,cn=accounts,dc=example,dc=com",
+                    ("ipaUniqueID", "81f8a447-5bdd-4f57-9e35-678912302922"), ("uid", "alice")), timeout.Token);
+                await stream.WriteAsync(Response(id, 5, ResultCode.Success), timeout.Token);
+                continue;
+            }
+
+            // The group search has no size limit, so it must ask for pages and return each page's cookie.
+            cookies.Add(PagingCookie(message));
+            if (!directoryPages)
+            {
+                await stream.WriteAsync(Entry(id, "cn=first,cn=groups,cn=accounts,dc=example,dc=com", ("cn", "first")), timeout.Token);
+                await stream.WriteAsync(Response(id, 5, ResultCode.Success), timeout.Token);
+            }
+            else if (cookies.Count == 1)
+            {
+                await stream.WriteAsync(Entry(id, "cn=first,cn=groups,cn=accounts,dc=example,dc=com", ("cn", "first")), timeout.Token);
+                await stream.WriteAsync(Response(id, 5, ResultCode.Success, pagingCookie: "more"), timeout.Token);
+            }
+            else
+            {
+                await stream.WriteAsync(Entry(id, "cn=second,cn=groups,cn=accounts,dc=example,dc=com", ("cn", "second")), timeout.Token);
+                await stream.WriteAsync(Response(id, 5, ResultCode.Success, pagingCookie: ""), timeout.Token);
+            }
+        }
+
+        Exception? error = await lookup.WaitAsync(timeout.Token);
+        if (directoryPages)
+        {
+            Assert.Null(error);
+            Assert.Equal(["", "more"], cookies);
+            Assert.Equal(["first", "second"], profile!.Groups);
+        }
+        else
+        {
+            // A first page taken for the whole answer would silently drop the person's other groups.
+            var fault = Assert.IsType<InvalidOperationException>(error);
+            Assert.Contains("paged", fault.Message);
+        }
+    }
+
+    /// <summary>The cookie of the paged-results control (RFC 2696) on a request.</summary>
+    private static string PagingCookie(AsnReader message)
+    {
+        Assert.True(message.HasData, "The search carries no controls.");
+        var controls = message.ReadSequence(new Asn1Tag(TagClass.ContextSpecific, 0, true));
+        while (controls.HasData)
+        {
+            var control = controls.ReadSequence();
+            string type = Encoding.ASCII.GetString(control.ReadOctetString());
+            if (control.HasData && control.PeekTag().HasSameClassAndValue(Asn1Tag.Boolean)) control.ReadBoolean();
+            if (type != PagedResults) continue;
+            var value = new AsnReader(control.ReadOctetString(), AsnEncodingRules.BER).ReadSequence();
+            value.ReadInteger();
+            return Encoding.ASCII.GetString(value.ReadOctetString());
+        }
+        Assert.Fail("The search carries no paged-results control.");
+        return "";
+    }
+
+    private const string PagedResults = "1.2.840.113556.1.4.319";
+
+    private static byte[] Entry(int messageId, string dn) =>
+        Entry(messageId, dn, ("ipaUniqueID", Guid.NewGuid().ToString()));
+
+    private static byte[] Entry(int messageId, string dn, params (string Name, string Value)[] attributes)
     {
         var writer = new AsnWriter(AsnEncodingRules.BER);
         using (writer.PushSequence())
@@ -131,17 +240,22 @@ public sealed class LdapTransportTests
             {
                 writer.WriteOctetString(Encoding.UTF8.GetBytes(dn));
                 using (writer.PushSequence())
-                using (writer.PushSequence())
                 {
-                    writer.WriteOctetString("ipaUniqueID"u8);
-                    using (writer.PushSetOf()) writer.WriteOctetString(Encoding.UTF8.GetBytes(Guid.NewGuid().ToString()));
+                    foreach (var (name, value) in attributes)
+                    {
+                        using (writer.PushSequence())
+                        {
+                            writer.WriteOctetString(Encoding.UTF8.GetBytes(name));
+                            using (writer.PushSetOf()) writer.WriteOctetString(Encoding.UTF8.GetBytes(value));
+                        }
+                    }
                 }
             }
         }
         return writer.Encode();
     }
 
-    private static byte[] Response(int messageId, int applicationTag, ResultCode result)
+    private static byte[] Response(int messageId, int applicationTag, ResultCode result, string? pagingCookie = null)
     {
         var writer = new AsnWriter(AsnEncodingRules.BER);
         using (writer.PushSequence())
@@ -152,6 +266,22 @@ public sealed class LdapTransportTests
                 writer.WriteEnumeratedValue(result);
                 writer.WriteOctetString([]);
                 writer.WriteOctetString([]);
+            }
+            if (pagingCookie is not null)
+            {
+                // The paged-results control of the response: an estimate of the total, then the cookie for the next page.
+                var page = new AsnWriter(AsnEncodingRules.BER);
+                using (page.PushSequence())
+                {
+                    page.WriteInteger(0);
+                    page.WriteOctetString(Encoding.ASCII.GetBytes(pagingCookie));
+                }
+                using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 0, true)))
+                using (writer.PushSequence())
+                {
+                    writer.WriteOctetString(Encoding.ASCII.GetBytes(PagedResults));
+                    writer.WriteOctetString(page.Encode());
+                }
             }
         }
         return writer.Encode();

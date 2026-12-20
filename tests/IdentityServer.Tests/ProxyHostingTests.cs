@@ -108,7 +108,13 @@ public sealed class ProxyHostingTests
     [InlineData(null, Secret)]
     [InlineData("alice@EXAMPLE.COM", null)]
     [InlineData("alice@EXAMPLE.COM", "wrong-secret")]
+    [InlineData("alice@EXAMPLE.COM", "")]
     [InlineData("alice", Secret)]
+    [InlineData("alice@", Secret)]
+    [InlineData("@EXAMPLE.COM", Secret)]
+    [InlineData("alice@OTHER.COM@EXAMPLE.COM", Secret)]
+    [InlineData("alice smith@EXAMPLE.COM", Secret)]
+    [InlineData("CORP\\alice@EXAMPLE.COM", Secret)]
     [InlineData("alice@EXAMPLE.COM,bob@EXAMPLE.COM", Secret)]
     [InlineData("HTTP/host@EXAMPLE.COM", Secret)]
     public async Task MissingOrInvalidProxyAttestationCannotAuthenticate(string? user, string? secret)
@@ -120,6 +126,43 @@ public sealed class ProxyHostingTests
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Empty(response.Headers.WwwAuthenticate);
         Assert.Empty(host.Profiles.Users);
+    }
+
+    [Theory]
+    [InlineData(1024, HttpStatusCode.OK)]
+    [InlineData(1025, HttpStatusCode.Forbidden)]
+    public async Task ProxyPrincipalLongerThanTheLimitCannotAuthenticate(int length, HttpStatusCode expected)
+    {
+        const string realm = "@EXAMPLE.COM";
+        string user = new string('a', length - realm.Length) + realm;
+        using var host = new ProxyHost();
+        using var client = host.CreateClient();
+        using var request = Request("/IdentityServer/test/proxy-identity", user);
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        Assert.Equal(expected, response.StatusCode);
+        if (expected == HttpStatusCode.OK)
+            Assert.Equal(user, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData("::ffff:127.0.0.1", "127.0.0.1", false)]
+    [InlineData("::ffff:10.0.0.5", "10.0.0.5", true)]
+    public async Task Ipv4MappedProxyAddress_IsRecognisedAsTheConfiguredProxy(string peer, string knownProxy, bool tls)
+    {
+        // A dual-stack socket reports an IPv4 proxy in this form.
+        using var host = new ProxyHost(peer: peer, knownProxy: knownProxy, backendTls: tls);
+        using var client = host.CreateClient(new() { BaseAddress = new Uri(tls ? "https://localhost" : "http://localhost") });
+        using var request = Request("/IdentityServer/test/proxy-identity", "alice@EXAMPLE.COM");
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("alice@EXAMPLE.COM", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+
+        // The mapped form of another address is still another machine.
+        using var stranger = new ProxyHost(peer: "::ffff:10.0.0.6", knownProxy: knownProxy, backendTls: true);
+        using var strangerClient = stranger.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        using var strangerRequest = Request("/IdentityServer/test/proxy-identity", "alice@EXAMPLE.COM");
+        using var refused = await strangerClient.SendAsync(strangerRequest, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
     }
 
     [Theory]
@@ -241,6 +284,24 @@ public sealed class ProxyHostingTests
         }, options);
         await middleware.InvokeAsync(context);
         Assert.True(called);
+    }
+
+    [Fact]
+    public async Task IisPathBaseOtherThanTheConfiguredOne_IsNotFound()
+    {
+        var options = ProxyHostingOptions.Read(Configuration(("IdentityServer:PathBase", "/IdentityServer")));
+        var context = new DefaultHttpContext();
+        context.Request.PathBase = "/Other";
+        context.Request.Path = "/connect/authorize";
+        bool called = false;
+        var middleware = new PathBaseMiddleware(_ =>
+        {
+            called = true;
+            return Task.CompletedTask;
+        }, options);
+        await middleware.InvokeAsync(context);
+        Assert.False(called);
+        Assert.Equal(StatusCodes.Status404NotFound, context.Response.StatusCode);
     }
 
     private static HttpRequestMessage Request(string path, string? user = null, string? secret = Secret)

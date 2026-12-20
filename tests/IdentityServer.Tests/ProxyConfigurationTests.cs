@@ -35,6 +35,39 @@ public sealed class ProxyConfigurationTests
     public void InvalidHostingConfigurationFailsAtStartup(string key, string value) =>
         Assert.Throws<InvalidOperationException>(() => ProxyHostingOptions.Read(Configuration((key, value))));
 
+    [Theory]
+    // A ReverseProxy section needs forwarded headers switched on and at least one proxy address.
+    [InlineData(null, "127.0.0.1", "public.example", "UseForwardedHeaders")]
+    [InlineData("false", "127.0.0.1", "public.example", "UseForwardedHeaders")]
+    [InlineData("true", null, "public.example", "KnownProxies")]
+    [InlineData("true", "::", "public.example", "KnownProxies")]
+    // Public host names are exact: no pattern, no port, and no guess when the issuer follows the request.
+    [InlineData("true", "127.0.0.1", "*.example", "AllowedHosts")]
+    [InlineData("true", "127.0.0.1", "public.example:8443", "AllowedHosts")]
+    [InlineData("true", "127.0.0.1", null, "AllowedHosts")]
+    public void IncompleteProxyTrustFailsAtStartup(string? forwarded, string? knownProxy, string? allowedHost, string named)
+    {
+        // A setting that is left out must be absent, not present without a value.
+        var settings = new List<(string Key, string? Value)> { ("IdentityServer:ServerUri", "*") };
+        if (forwarded is not null) settings.Add(("IdentityServer:UseForwardedHeaders", forwarded));
+        if (knownProxy is not null) settings.Add(("IdentityServer:ReverseProxy:KnownProxies:0", knownProxy));
+        if (allowedHost is not null) settings.Add(("IdentityServer:ReverseProxy:AllowedHosts:0", allowedHost));
+
+        var error = Assert.Throws<InvalidOperationException>(() => ProxyHostingOptions.Read(Configuration(settings.ToArray())));
+        Assert.Contains(named, error.Message);
+    }
+
+    [Theory]
+    [InlineData("/", "")]
+    [InlineData("/IdentityServer/", "/IdentityServer")]
+    [InlineData("/apps/IdentityServer", "/apps/IdentityServer")]
+    public void PathBase_TrailingSlashIsNormalised(string configured, string expected)
+    {
+        var settings = ProxyHostingOptions.Read(Configuration(("IdentityServer:PathBase", configured)));
+        Assert.Equal(expected, settings.PathBase.Value ?? "");
+        Assert.Equal(expected.Length > 0, settings.PathBase.HasValue);
+    }
+
     [Fact]
     public void ExplicitIssuerMustMatchConfiguredPrefix()
     {

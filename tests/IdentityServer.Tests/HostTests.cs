@@ -178,6 +178,112 @@ public sealed class HostTests
         await AssertAuthorization(client, "pinned-client", "https://app.example/callback", HttpStatusCode.BadRequest);
     }
 
+    [Theory]
+    [InlineData("https://app.example/callback#fragment")]
+    [InlineData("https://app.example@evil.example/callback")]
+    [InlineData("https://app.example:443@evil.example/callback")]
+    [InlineData("https://app.example.evil.example/callback")]
+    [InlineData("https://evilapp.example/callback")]
+    [InlineData(@"https://evil.example\@app.example/callback")]
+    [InlineData("https://evil.example?@app.example/callback")]
+    [InlineData("https://evil.example#@app.example/callback")]
+    [InlineData("https://evil.example/app.example/callback")]
+    [InlineData("javascript://app.example/%0aalert(1)")]
+    [InlineData("//app.example/callback")]
+    [InlineData("/callback")]
+    [InlineData("app.example/callback")]
+    [InlineData("")]
+    public async Task RedirectUri_RejectsLookalikeAndMalformedDestinations(string redirectUri)
+    {
+        using var host = new IdentityServerFactory("https://app.example/", "host-client", new Dictionary<string, string?>
+        {
+            ["IdentityServer:Hosts:0"] = "https://app.example",
+        });
+        using HttpClient client = host.CreateClient();
+
+        // Each of these names the allowed host somewhere, and none of them sends the browser to it.
+        await AssertAuthorization(client, "host-client", redirectUri, HttpStatusCode.BadRequest);
+        await AssertAuthorization(client, "host-client", "https://app.example/callback", HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task RedirectUri_HostMatchIgnoresCase()
+    {
+        using var host = new IdentityServerFactory("https://app.example/", "host-client", new Dictionary<string, string?>
+        {
+            ["IdentityServer:Hosts:0"] = "https://App.Example",
+        });
+        using HttpClient client = host.CreateClient();
+
+        await AssertAuthorization(client, "host-client", "https://APP.EXAMPLE/callback", HttpStatusCode.Unauthorized);
+        await AssertAuthorization(client, "host-client", "https://app.example/callback", HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task RedirectUri_Ipv6Loopback_FollowsTheLoopbackPortRule()
+    {
+        using var host = new IdentityServerFactory("https://app.example/", "host-client", new Dictionary<string, string?>
+        {
+            ["IdentityServer:Hosts:0"] = "http://[::1]",
+            ["IdentityServer:Hosts:1"] = "https://[::1]:9443",
+        });
+        using HttpClient client = host.CreateClient();
+
+        // The colons of the address are not a port: an entry without one allows any port on the same scheme.
+        await AssertAuthorization(client, "host-client", "http://[::1]/callback", HttpStatusCode.Unauthorized);
+        await AssertAuthorization(client, "host-client", "http://[::1]:51234/callback", HttpStatusCode.Unauthorized);
+
+        // An entry with a port allows that port only.
+        await AssertAuthorization(client, "host-client", "https://[::1]:9443/callback", HttpStatusCode.Unauthorized);
+        await AssertAuthorization(client, "host-client", "https://[::1]:51234/callback", HttpStatusCode.BadRequest);
+        await AssertAuthorization(client, "host-client", "https://[::1]/callback", HttpStatusCode.BadRequest);
+
+        // Another loopback address is another host.
+        await AssertAuthorization(client, "host-client", "http://[::2]:51234/callback", HttpStatusCode.BadRequest);
+        await AssertAuthorization(client, "host-client", "http://127.0.0.1:51234/callback", HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Cors_AllowsOnlyConfiguredOrigins()
+    {
+        using var host = new IdentityServerFactory("https://base.example/", "base-client", new Dictionary<string, string?>
+        {
+            ["IdentityServer:Hosts:1"] = "https://spa.example",
+        });
+        using HttpClient client = host.CreateClient();
+
+        using var listed = new HttpRequestMessage(HttpMethod.Get, "/.well-known/openid-configuration");
+        listed.Headers.Add("Origin", "https://spa.example");
+        using HttpResponseMessage granted = await client.SendAsync(listed, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, granted.StatusCode);
+        Assert.True(granted.Headers.TryGetValues("Access-Control-Allow-Origin", out IEnumerable<string>? origins));
+        Assert.Equal("https://spa.example", Assert.Single(origins!));
+
+        using var unlisted = new HttpRequestMessage(HttpMethod.Get, "/.well-known/openid-configuration");
+        unlisted.Headers.Add("Origin", "https://other.example");
+        using HttpResponseMessage refused = await client.SendAsync(unlisted, TestContext.Current.CancellationToken);
+        Assert.False(refused.Headers.Contains("Access-Control-Allow-Origin"));
+    }
+
+    [Fact]
+    public async Task RouteNamingItsOwnScheme_GetsThatSchemesChallenge_NotNegotiate()
+    {
+        using var host = new IdentityServerFactory("https://base.example/", "base-client");
+        using var withRoutes = host.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddControllers().AddApplicationPart(typeof(SignInTestController).Assembly)));
+        using HttpClient client = withRoutes.CreateClient(new() { AllowAutoRedirect = false });
+
+        using HttpResponseMessage inherited = await client.GetAsync("/test/protected", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, inherited.StatusCode);
+        Assert.Equal(["Negotiate"], inherited.Headers.WwwAuthenticate.Select(value => value.Scheme));
+
+        // The cookie scheme answers for its own route by sending the browser to its sign-in page.
+        using HttpResponseMessage ownScheme = await client.GetAsync("/test/own-scheme", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Redirect, ownScheme.StatusCode);
+        Assert.Empty(ownScheme.Headers.WwwAuthenticate);
+        Assert.Contains("/Account/Login", ownScheme.Headers.Location!.ToString());
+    }
+
     private static string AuthorizeQuery(string clientId, string redirectUri, string responseType, string responseMode, bool pkce)
     {
         var parameters = new Dictionary<string, string?>
