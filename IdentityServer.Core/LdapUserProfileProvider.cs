@@ -61,8 +61,18 @@ internal sealed class LdapUserProfileProvider : IUserProfileProvider
         string match;
         if (!ipa && principal.FindFirst(ClaimTypes.PrimarySid)?.Value is { } sid)
         {
-            // A Windows-authenticated SID is unambiguous even across domain trusts.
-            match = "(objectSid=" + EscapeBytes(SidFromString(sid)) + ")";
+            // A Windows-authenticated SID is unambiguous even across domain trusts. One that is not
+            // a SID refuses the sign-in, as the Windows provider does, instead of failing as a server fault.
+            byte[] binarySid;
+            try
+            {
+                binarySid = SidFromString(sid);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new DirectoryIdentityException(ex.Message);
+            }
+            match = "(objectSid=" + EscapeBytes(binarySid) + ")";
         }
         else
         {

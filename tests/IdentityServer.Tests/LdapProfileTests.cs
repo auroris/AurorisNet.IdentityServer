@@ -185,6 +185,22 @@ public sealed class LdapProfileTests
         Assert.DoesNotContain("alice", filter);
     }
 
+    [Theory]
+    [InlineData("ActiveDirectory", "not-a-sid")]
+    [InlineData("ActiveDirectory", "S-1-5-21-4294967296-2-3-1001")]
+    [InlineData("SambaAd", "S-1-5-21-1-2-3-")]
+    public void MalformedWindowsPrimarySid_IsAPolicyRejection_AndNeverOpensLdap(string providerName, string sid)
+    {
+        var principal = Principal();
+        ((ClaimsIdentity)principal.Identity!).AddClaim(new(ClaimTypes.PrimarySid, sid));
+        var provider = new LdapUserProfileProvider(IdentityProviderOptions.Read(LdapConfiguration(providerName)),
+            () => throw new Exception("LDAP must not be opened"));
+
+        // A refusal, as in the Windows provider: the sign-in ends in access_denied, not in server_error.
+        var error = Assert.Throws<DirectoryIdentityException>(() => provider.GetProfile(principal, true));
+        Assert.Contains("primary SID", error.Message);
+    }
+
     [Fact]
     public void SidEncodingMatchesKnownWireFormat_AndRejectsTruncatedInput()
     {
