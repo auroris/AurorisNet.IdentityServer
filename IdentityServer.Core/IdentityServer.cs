@@ -159,11 +159,18 @@ namespace IdentityServer
         public static void Add<TClientRules>(IServiceCollection services, IConfiguration configuration)
             where TClientRules : class, IOpenIddictServerHandler<ValidateAuthorizationRequestContext>,
                 IOpenIddictServerHandler<ValidateTokenRequestContext>
-            => AddProtocol(services, configuration, options =>
+        {
+            // The rules are one service that answers two events. AddEventHandler would register the
+            // type once per event, so register it once here and point both events at that registration.
+            services.TryAddSingleton<TClientRules>();
+            AddProtocol(services, configuration, options => options.Configure(server =>
             {
-                options.AddEventHandler<ValidateAuthorizationRequestContext>(builder => builder.UseSingletonHandler<TClientRules>());
-                options.AddEventHandler<ValidateTokenRequestContext>(builder => builder.UseSingletonHandler<TClientRules>());
-            });
+                server.Handlers.Add(OpenIddictServerHandlerDescriptor.CreateBuilder<ValidateAuthorizationRequestContext>()
+                    .SetType(OpenIddictServerHandlerType.Custom).UseSingletonHandler<TClientRules>().Build());
+                server.Handlers.Add(OpenIddictServerHandlerDescriptor.CreateBuilder<ValidateTokenRequestContext>()
+                    .SetType(OpenIddictServerHandlerType.Custom).UseSingletonHandler<TClientRules>().Build());
+            }));
+        }
 
         private static void AddConfiguredClients(OpenIddictServerBuilder options, IConfiguration configuration)
         {

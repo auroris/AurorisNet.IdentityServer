@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using OpenIddict.Server;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 using static OpenIddict.Server.OpenIddictServerEvents;
@@ -90,6 +91,32 @@ public sealed class CustomClientRulesTests
         using var replayed = await SignInTests.Exchange(client, code, SignInTests.Verifier, "rules-secret", "rules-client", RulesCallback);
         Assert.Equal(HttpStatusCode.BadRequest, replayed.StatusCode);
         Assert.Equal("invalid_grant", await SignInTests.ErrorOf(replayed));
+    }
+
+    [Fact]
+    public void CustomClientRules_AreRegisteredOnce_AndServeBothEvents()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["IdentityServer:Directory:Provider"] = "ActiveDirectory",
+            ["IdentityServer:Directory:Server"] = "ldaps://directory.example",
+            ["IdentityServer:Directory:BaseDn"] = "dc=example",
+            ["IdentityServer:Directory:Realm"] = "EXAMPLE.COM",
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<RuleCalls>();
+        IdentityServer.Add<TestRules>(services, configuration);
+
+        // One registration of the rules, so the container holds one instance whichever event asks for it.
+        Assert.Single(services, descriptor => descriptor.ServiceType == typeof(TestRules));
+
+        using ServiceProvider provider = services.BuildServiceProvider();
+        var handlers = provider.GetRequiredService<IOptions<OpenIddictServerOptions>>().Value.Handlers
+            .Where(handler => handler.ServiceDescriptor.ServiceType == typeof(TestRules)).ToArray();
+        Assert.Equal([typeof(ValidateAuthorizationRequestContext), typeof(ValidateTokenRequestContext)],
+            handlers.Select(handler => handler.ContextType).OrderBy(type => type.Name));
+        Assert.All(handlers, handler => Assert.Equal(OpenIddictServerHandlerType.Custom, handler.Type));
     }
 
     private sealed class RuleCalls
