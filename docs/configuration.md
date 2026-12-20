@@ -160,6 +160,7 @@ An entry can also hold:
 | Member | Default | What it does |
 |---|---|---|
 | `RedirectUris` | none | The exact callback URLs of this client. With the list, a `redirect_uri` must equal one entry in scheme, host, port, path and query, and `Hosts` is not consulted for this client. An empty list (`[]`) allows no callback at all. Leave the member out to use `Hosts`. |
+| `AllowImplicitFlow`, `AllowHybridFlow` | `false` | Lets this client use the implicit or the hybrid flow. See [Flows](#flows). |
 
 ```json
 { "ClientId": "my-server-app", "ClientSecret": "replace-with-a-generated-secret",
@@ -257,14 +258,23 @@ session.
 
 ### Flows
 
-| Flow | `response_type` | Use it for |
-|---|---|---|
-| Authorization code | `code` | New applications, with PKCE. |
-| Implicit | `id_token`, `token`, `id_token token` | Older clients that cannot make a back-channel request. |
-| Hybrid | `code id_token` and its variants | Clients that need a token from the authorization response and a code as well. |
+| Flow | `response_type` | Use it for | By default |
+|---|---|---|---|
+| Authorization code | `code` | New applications, with PKCE. | On |
+| Implicit | `id_token`, `token`, `id_token token` | Older clients that cannot make a back-channel request. | Refused |
+| Hybrid | `code id_token` and its variants | Clients that need a token from the authorization response and a code as well. | Refused |
 
-The server checks a PKCE verifier when the client sent a challenge, and accepts a code request
-without one. Configure each client to use PKCE.
+Three settings in the `IdentityServer` section change this. The server reads them at startup.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `RequirePkce` | `true` | A request for a code, in the code flow or the hybrid flow, must carry a PKCE `code_challenge`, and the token request its verifier. With `false`, the server accepts a code request without a challenge, and still checks the verifier when the client sent one. |
+| `AllowImplicitFlow` | `false` | Allows the implicit flow for clients that have no secret, or the secret `"*"`. |
+| `AllowHybridFlow` | `false` | Allows the hybrid flow for the same clients. |
+
+A client with a real `ClientSecret` may use the implicit or the hybrid flow only when its own
+entry in `Clients` sets `AllowImplicitFlow` or `AllowHybridFlow`. The same members turn a flow
+on for one client without a secret while the server-wide setting stays off.
 
 The server accepts plain HTTP, for development. Most OpenID Connect clients require HTTPS
 metadata, so deploy on HTTPS.

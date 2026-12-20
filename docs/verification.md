@@ -44,9 +44,10 @@ Fill in the form:
 
 Then choose a flow.
 
-**Implicit, to check authentication and claims.** Set the response type to `id_token` and the
-response mode to `form_post`, and send the request. The browser signs in, and the debugger shows
-an ID token. The server log shows `Authorization claims prepared`.
+**Implicit, to check authentication and claims.** The server refuses this flow until
+`IdentityServer:AllowImplicitFlow` is `true`, so set it for the test. Set the response type to
+`id_token` and the response mode to `form_post`, and send the request. The browser signs in, and
+the debugger shows an ID token. The server log shows `Authorization claims prepared`.
 
 **Authorization code with PKCE, to check the whole flow.** Set the response type to `code` and
 the response mode to `query`, turn on PKCE with SHA-256, and set the token URI to
@@ -69,8 +70,9 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:5000/connect/token" `
 Use the code and the verifier of the same request, before the code expires. A confidential
 client adds its `client_secret`.
 
-**Hybrid.** Set the response type to `code` plus `id_token` and the response mode to
-`form_post`. Use it to test an existing client that expects both.
+**Hybrid.** The server refuses this flow until `IdentityServer:AllowHybridFlow` is `true`. Set
+the response type to `code` plus `id_token` and the response mode to `form_post`, with PKCE as
+for the code flow. Use it to test an existing client that expects both.
 
 ## Automated tests
 

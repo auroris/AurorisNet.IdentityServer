@@ -30,7 +30,7 @@ sequenceDiagram
     IdS-->>App: #8203;
 ```
 
-Serves OIDC discovery, JWKS, authorization, and token endpoints (authorization code with PKCE, implicit, and hybrid flows; no refresh tokens). Emits durable `sub` claims (Windows SID or FreeIPA `ipaUniqueID`), profile/email claims, and `role` claims for direct groups matching configured regexes.
+Serves OIDC discovery, JWKS, authorization, and token endpoints (authorization code flow with PKCE; implicit and hybrid flows only when turned on; no refresh tokens). Emits durable `sub` claims (Windows SID or FreeIPA `ipaUniqueID`), profile/email claims, and `role` claims for direct groups matching configured regexes.
 
 ## Packages and install
 
@@ -55,6 +55,8 @@ dotnet run --project IdentityServer.csproj --no-launch-profile -- --urls http://
 | `ServerUri` | `*` | Public issuer URL (set explicitly in production). |
 | `Hosts` | none | Allowed callback/CORS origins, matched on scheme, host and port (empty rejects every callback of a client without `RedirectUris`). |
 | `Clients` | none | Allowed `ClientId` entries with an optional `ClientSecret` and optional exact `RedirectUris` (empty allows any client ID). |
+| `RequirePkce` | `true` | A request for a code must carry a PKCE challenge. |
+| `AllowImplicitFlow` / `AllowHybridFlow` | `false` | Turn on the implicit or hybrid flow for clients without a secret; a client entry has the same two switches for itself. |
 | `Groups` | none | Regexes matching direct group CNs emitted as `role` claims. |
 | `PersistKeys` / `DataPath` | `false` / `keys` | Persist signing/encryption keys (`KeyProtectionPassword` required on Linux; DPAPI on Windows). |
 | `Authentication:Mode` | `Auto` | `Negotiate`, `Kerberos`, or `ProxyKerberos`. |

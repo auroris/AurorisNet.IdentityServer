@@ -30,7 +30,8 @@ namespace IdentityServer
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Supported flows: Authorization Code, Implicit, and Hybrid.
+    /// Supported flows: Authorization Code, with PKCE unless <c>IdentityServer:RequirePkce</c> is
+    /// <see langword="false"/>; Implicit and Hybrid only where the configuration turns them on.
     /// Supported scopes: <c>openid</c>, <c>email</c>, <c>profile</c>, <c>roles</c>.
     /// </para>
     /// <para>
