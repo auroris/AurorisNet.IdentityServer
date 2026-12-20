@@ -29,8 +29,9 @@ public sealed class HostTests
         var config = new ConfigurationBuilder().AddJsonFile(appSettingsPath, optional: false).Build();
         string[] hosts = config.GetSection("IdentityServer:Hosts").Get<string[]>() ?? [];
 
-        Assert.Equal(["http://localhost", "https://localhost"], hosts);
-        Assert.DoesNotContain(hosts, h => h.Contains("oidcdebugger.com", StringComparison.OrdinalIgnoreCase));
+        // The sample file may list any address of this machine, and nothing that leaves it.
+        Assert.NotEmpty(hosts);
+        Assert.All(hosts, host => Assert.True(Uri.TryCreate(host, UriKind.Absolute, out Uri? origin) && origin.IsLoopback, host));
     }
 
     [Fact]

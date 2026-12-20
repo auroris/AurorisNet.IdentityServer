@@ -65,25 +65,33 @@ public sealed class IdentityProviderTests
     }
 
     [Theory]
-    [InlineData("IdentityServer:Directory:Provider", "FreeIpaa")]
-    [InlineData("IdentityServer:Directory:Provider", "3")]
-    [InlineData("IdentityServer:Directory:Provider", "Windows")]
-    [InlineData("IdentityServer:Authentication:Mode", "Kerbeross")]
-    [InlineData("IdentityServer:Authentication:Mode", "Negotiate")]
-    [InlineData("IdentityServer:Directory:Server", "ldap://user:password@host")]
-    [InlineData("IdentityServer:Directory:Server", "https://host")]
-    [InlineData("IdentityServer:Directory:Server", "ldaps://host/dc=example")]
-    [InlineData("IdentityServer:Directory:BaseDn", "")]
-    [InlineData("IdentityServer:Directory:Realm", "")]
-    [InlineData("IdentityServer:Directory:BindDn", "uid=reader,dc=example")]
-    [InlineData("IdentityServer:Directory:BindPassword", "secret")]
-    [InlineData("IdentityServer:Directory:TimeoutSeconds", "0")]
-    [InlineData("IdentityServer:Directory:UserBaseDn", "")]
-    [InlineData("IdentityServer:Directory:GroupBaseDn", " ")]
-    [InlineData("IdentityServer:Directory:NetbiosDomain", " \t")]
-    public void InvalidConfiguration_FailsInsteadOfFallingBack(string key, string value)
+    [InlineData("IdentityServer:Directory:Provider", "FreeIpaa", "IdentityServer:Directory:Provider")]
+    [InlineData("IdentityServer:Directory:Provider", "3", "IdentityServer:Directory:Provider")]
+    [InlineData("IdentityServer:Directory:Provider", "Windows", "LDAP settings")]
+    [InlineData("IdentityServer:Authentication:Mode", "Kerbeross", "IdentityServer:Authentication:Mode")]
+    [InlineData("IdentityServer:Authentication:Mode", "Negotiate", "IdentityServer:Authentication:Mode")]
+    [InlineData("IdentityServer:Directory:Server", "ldap://user:password@host", "IdentityServer:Directory:Server")]
+    [InlineData("IdentityServer:Directory:Server", "https://host", "IdentityServer:Directory:Server")]
+    [InlineData("IdentityServer:Directory:Server", "ldaps://host/dc=example", "IdentityServer:Directory:Server")]
+    [InlineData("IdentityServer:Directory:Server", "ldaps://host?scope=sub", "IdentityServer:Directory:Server")]
+    [InlineData("IdentityServer:Directory:Server", "ldap://host:0", "IdentityServer:Directory:Server")]
+    [InlineData("IdentityServer:Directory:BaseDn", "", "IdentityServer:Directory:BaseDn")]
+    [InlineData("IdentityServer:Directory:Realm", "", "IdentityServer:Directory:Realm")]
+    [InlineData("IdentityServer:Directory:Realm", "EXAMPLE.COM@OTHER.COM", "IdentityServer:Directory:Realm")]
+    [InlineData("IdentityServer:Directory:Realm", "EXAMPLE COM", "IdentityServer:Directory:Realm")]
+    [InlineData("IdentityServer:Directory:Realm", "EXAMPLE\\COM", "IdentityServer:Directory:Realm")]
+    [InlineData("IdentityServer:Directory:BindDn", "uid=reader,dc=example", "BindPassword")]
+    [InlineData("IdentityServer:Directory:BindPassword", "secret", "IdentityServer:Directory:BindDn")]
+    [InlineData("IdentityServer:Directory:TimeoutSeconds", "0", "IdentityServer:Directory:TimeoutSeconds")]
+    [InlineData("IdentityServer:Directory:TimeoutSeconds", "121", "IdentityServer:Directory:TimeoutSeconds")]
+    [InlineData("IdentityServer:Directory:UserBaseDn", "", "IdentityServer:Directory:UserBaseDn")]
+    [InlineData("IdentityServer:Directory:GroupBaseDn", " ", "IdentityServer:Directory:GroupBaseDn")]
+    [InlineData("IdentityServer:Directory:NetbiosDomain", " \t", "IdentityServer:Directory:NetbiosDomain")]
+    public void InvalidConfiguration_FailsInsteadOfFallingBack(string key, string value, string named)
     {
-        Assert.Throws<InvalidOperationException>(() => IdentityProviderOptions.Read(LdapConfiguration("FreeIpa", (key, value)), isWindows: true));
+        var error = Assert.Throws<InvalidOperationException>(() => IdentityProviderOptions.Read(LdapConfiguration("FreeIpa", (key, value)), isWindows: true));
+        // The message must name what to correct, which also shows that the intended rule refused the value.
+        Assert.Contains(named, error.Message);
     }
 
     [Theory]

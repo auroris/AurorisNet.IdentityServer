@@ -19,15 +19,22 @@ public sealed class TokenKeyStoreTests : IDisposable
     {
         var configuration = Configuration(("IdentityServer:PersistKeys", "true"), ("IdentityServer:DataPath", _path),
             ("IdentityServer:KeyProtectionPassword", "a-separate-test-deployment-secret"));
-        using var first = TokenKeyStore.LoadOrCreate(configuration, "signing-key").Rsa;
-        using var encryption = TokenKeyStore.LoadOrCreate(configuration, "encryption-key").Rsa;
+        var firstKey = TokenKeyStore.LoadOrCreate(configuration, "signing-key");
+        using var first = firstKey.Rsa;
+        var encryptionKey = TokenKeyStore.LoadOrCreate(configuration, "encryption-key");
+        using var encryption = encryptionKey.Rsa;
         byte[] data = Encoding.UTF8.GetBytes("restart continuity");
         byte[] signature = first.SignData(data, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         byte[] ciphertext = encryption.Encrypt(data, RSAEncryptionPadding.OaepSHA256);
-        using var second = TokenKeyStore.LoadOrCreate(configuration, "signing-key").Rsa;
+        var secondKey = TokenKeyStore.LoadOrCreate(configuration, "signing-key");
+        using var second = secondKey.Rsa;
         using var secondEncryption = TokenKeyStore.LoadOrCreate(configuration, "encryption-key").Rsa;
         Assert.True(second.VerifyData(data, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
         Assert.Equal(data, secondEncryption.Decrypt(ciphertext, RSAEncryptionPadding.OaepSHA256));
+        // Applications cache the published keys by ID, so a restart must publish the same ID for the same key.
+        Assert.False(string.IsNullOrWhiteSpace(firstKey.KeyId));
+        Assert.Equal(firstKey.KeyId, secondKey.KeyId);
+        Assert.NotEqual(firstKey.KeyId, encryptionKey.KeyId);
         string keyFile = Path.Combine(_path, "signing-key.pem");
         string original = File.ReadAllText(keyFile);
         Assert.Contains("BEGIN ENCRYPTED PRIVATE KEY", original);

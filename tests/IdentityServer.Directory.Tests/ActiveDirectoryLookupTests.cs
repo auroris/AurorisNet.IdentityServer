@@ -20,7 +20,6 @@ public class ActiveDirectoryLookupTests
         DirectorySearch search = Lookup().CreatePeopleSearch(new DirectoryOptions(), [], DirectoryScope.Local, includeDisabled: false);
 
         Assert.Equal("&(objectCategory=person)(!(userAccountControl:1.2.840.113556.1.4.803:=2))", search.AdditionalFilter);
-        Assert.Contains(ADProperties.User.EmployeeID, search.PropertiesToLoad);
     }
 
     [Theory]
@@ -77,9 +76,13 @@ public class ActiveDirectoryLookupTests
     {
         DirectorySearch search = Lookup().CreatePeopleSearch(new DirectoryOptions(), [], DirectoryScope.Global, includeDisabled: false);
 
-        Assert.Contains(ADProperties.ObjectSid, search.PropertiesToLoad);
-        Assert.Contains(ADProperties.User.Email, search.PropertiesToLoad);
-        Assert.Contains(ADProperties.UserAccountControl, search.PropertiesToLoad);
+        // A field the search does not ask for reads as empty on every result, with no error to show for it.
+        string[] fields =
+        [
+            "objectSid", "cn", "distinguishedName", "userAccountControl", "sAMAccountName", "displayName", "givenName", "sn", "mail",
+            "telephoneNumber", "mobile", "facsimileTelephoneNumber", "physicalDeliveryOfficeName", "title", "department", "employeeID",
+        ];
+        Assert.All(fields, field => Assert.Contains(field, search.PropertiesToLoad));
     }
 
     [Fact]
@@ -201,16 +204,20 @@ public class ActiveDirectoryLookupTests
         Assert.DoesNotContain("smith", failure.Message);
     }
 
-    [Fact]
-    public void ReferralDetailPreservesTheWindowsErrorAndExplainsWhatToCheck()
+    [Theory]
+    [InlineData(0x8007202B, "A referral was returned from the server.", "can reach the referred domain")]
+    [InlineData(0x80072030, "There is no such object on the server.", "search base exists")]
+    [InlineData(0x80070005, "Access is denied.", "has read access to the directory objects")]
+    [InlineData(0x8007203A, "The server is not operational.", "Check domain controller connectivity")]
+    public void FailureDetailPreservesTheWindowsErrorAndExplainsWhatToCheck(uint code, string message, string advice)
     {
-        var referral = new COMException("A referral was returned from the server.", unchecked((int)0x8007202B));
-        var failure = ActiveDirectoryLookup.DescribeFailure(referral, "global people search", "Directory:UserRootGlobal");
+        var cause = new COMException(message, unchecked((int)code));
+        var failure = ActiveDirectoryLookup.DescribeFailure(cause, "global people search", "Directory:UserRootGlobal");
 
-        Assert.Same(referral, failure.InnerException);
-        Assert.Contains("global people search using Directory:UserRootGlobal (0x8007202B)", failure.Message);
-        Assert.Contains(referral.Message, failure.Message);
-        Assert.Contains("intended domain", failure.Message);
+        Assert.Same(cause, failure.InnerException);
+        Assert.Contains($"global people search using Directory:UserRootGlobal (0x{code:X8})", failure.Message);
+        Assert.Contains(cause.Message, failure.Message);
+        Assert.Contains(advice, failure.Message);
     }
 
     [Fact]

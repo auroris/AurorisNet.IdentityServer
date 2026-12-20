@@ -102,11 +102,15 @@ public sealed class SignInTests
         string code = QueryHelpers.ParseQuery(authorization.Headers.Location!.Query)["code"].ToString();
         Assert.NotEmpty(code);
 
-        // Missing and wrong client_secret fail without consuming the authorization code.
-        using (var missingSecret = await Exchange(client, code, Verifier, clientSecret: null))
-            Assert.False(missingSecret.IsSuccessStatusCode);
-        using (var wrongSecret = await Exchange(client, code, Verifier, clientSecret: "Top-Secret-Client-Key-00"))
-            Assert.False(wrongSecret.IsSuccessStatusCode);
+        // A missing, wrong or differently cased client_secret is refused as a client failure, not as a
+        // server fault or a Windows challenge, and without consuming the authorization code.
+        foreach (string? secret in new string?[] { null, "Top-Secret-Client-Key-00", "top-secret-client-key-99" })
+        {
+            using var refused = await Exchange(client, code, Verifier, clientSecret: secret);
+            Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+            Assert.DoesNotContain(refused.Headers.WwwAuthenticate, challenge => challenge.Scheme == "Negotiate");
+            Assert.Equal("invalid_client", await ErrorOf(refused));
+        }
 
         // Exact matching secret succeeds.
         using var valid = await Exchange(client, code, Verifier, clientSecret: "Top-Secret-Client-Key-99");
