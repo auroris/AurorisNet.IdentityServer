@@ -229,23 +229,17 @@ public sealed class SignInTests
     }
 
     [Fact]
-    public async Task InvalidGroupPattern_FailsClosed_WithoutIssuingACode()
+    public void InvalidGroupPattern_StopsTheHostAtStartup_NamingTheSetting()
     {
         using var host = CreateHost("ActiveDirectory", "Kerberos", new TestProfiles("S-1-5-21-1-2-3-1001"), extraSettings: new Dictionary<string, string?>
         {
-            ["IdentityServer:Groups:0"] = "^App (",
+            ["IdentityServer:Groups:1"] = "^App (",
         });
-        using var client = host.CreateClient(new() { AllowAutoRedirect = false });
 
-        // The pattern is first compiled during a sign-in, and that sign-in and every later one is refused.
-        for (int attempt = 0; attempt < 2; attempt++)
-        {
-            using var authorization = await client.GetAsync(AuthorizeUrl(), TestContext.Current.CancellationToken);
-            Assert.Equal(HttpStatusCode.Redirect, authorization.StatusCode);
-            var query = QueryHelpers.ParseQuery(authorization.Headers.Location!.Query);
-            Assert.Equal("server_error", query["error"].ToString());
-            Assert.False(query.ContainsKey("code"));
-        }
+        // A pattern that is not a regular expression is found before the host serves anything, like any other bad setting.
+        var error = Assert.Throws<InvalidOperationException>(() => host.CreateClient());
+        Assert.Contains("IdentityServer:Groups", error.Message);
+        Assert.Contains("'^App ('", error.Message);
     }
 
     [Fact]

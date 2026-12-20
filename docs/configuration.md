@@ -183,6 +183,8 @@ becomes one `role` claim when the application requests the `roles` scope.
 - The server reads direct memberships only. A group reached through a nested group, and the
   Active Directory primary group, produce no role.
 - An empty list issues no roles. The startup log says so.
+- An entry that is not a regular expression stops the server at startup with a message that
+  names `IdentityServer:Groups` and quotes the entry.
 - Keep the patterns narrow. A person in hundreds of matching groups gets hundreds of role claims
   and a large token. The log warns when a person's role names exceed 4,096 characters.
 

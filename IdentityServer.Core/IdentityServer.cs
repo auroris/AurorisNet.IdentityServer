@@ -288,6 +288,23 @@ namespace IdentityServer
                 }));
         }
 
+        private static Regex[] ReadGroupPatterns(IConfiguration configuration)
+        {
+            string?[] patterns = configuration.GetSection("IdentityServer:Groups").Get<string?[]>() ?? [];
+            try
+            {
+                return patterns
+                    .Select(pattern => new Regex(pattern!, RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(1)))
+                    .ToArray();
+            }
+            catch (ArgumentException ex)
+            {
+                // The parser's message quotes the pattern and says where it stops being one.
+                throw new InvalidOperationException(
+                    $"IdentityServer:Groups must hold regular expressions that match group names. {ex.Message}", ex);
+            }
+        }
+
         private static void AddProtocol(IServiceCollection services, IConfiguration configuration, Action<OpenIddictServerBuilder> registerClients)
         {
             services.TryAddSingleton(TimeProvider.System);
@@ -303,11 +320,9 @@ namespace IdentityServer
                 throw new PlatformNotSupportedException("The Windows directory provider requires Windows.");
             });
             // Each host owns its configuration and cached group patterns. There is no process-global
-            // Program state shared between independently configured servers.
-            var validGroupPatterns = new Lazy<Regex[]>(() =>
-                (configuration.GetSection("IdentityServer:Groups").Get<string[]>() ?? [])
-                    .Select(g => new Regex(g, RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(1)))
-                    .ToArray());
+            // Program state shared between independently configured servers. The patterns are compiled
+            // here, so a pattern that is not a regular expression stops the host like any other bad setting.
+            Regex[] validGroupPatterns = ReadGroupPatterns(configuration);
             services.AddOpenIddict().AddServer(options =>
             {
                 // Signing lets clients verify that tokens came from this server. Encryption keeps the
@@ -422,7 +437,7 @@ namespace IdentityServer
                             var profiles = request.HttpContext.RequestServices.GetRequiredService<IUserProfileProvider>();
                             var user = profiles.GetProfile(result.Principal, context.Request.HasScope(Scopes.Roles));
                             stage = "building scoped claims and applying group patterns";
-                            ClaimsIdentity identity = ProfileClaims.Create(user, context.Request.GetScopes(), validGroupPatterns.Value);
+                            ClaimsIdentity identity = ProfileClaims.Create(user, context.Request.GetScopes(), validGroupPatterns);
                             int matched = identity.FindAll(ClaimTypes.Role).Count();
                             int roleChars = identity.FindAll(ClaimTypes.Role).Sum(c => c.Value.Length);
                             logger.LogDebug("Built claims for {User} using {Provider} (local: {IsLocal}); {Total} direct groups, {Matched} matched IdentityServer:Groups.",

@@ -34,7 +34,7 @@ Messages in the order a sign-in produces them:
 | `Built claims for` | Debug | The number of direct groups found and the number that matched `Groups`. Zero matches is a valid result. |
 | `Authorization claims prepared` | Information | The claims are ready and OpenIddict builds the response. |
 | `Authorization denied for user ... during ...` | Warning | The person authenticated, and the directory lookup refused the identity: another realm, a name with no realm, no account or several accounts, or an account with no SID or `ipaUniqueID`. The application receives `access_denied`. |
-| `Error building authorization claims ... during ...` | Error | An exception, with the stage it happened in: usually connectivity, certificate trust, a failed bind or an invalid `Groups` pattern. The application receives `server_error`. |
+| `Error building authorization claims ... during ...` | Error | An exception, with the stage it happened in: usually connectivity, certificate trust or a failed bind. The application receives `server_error`. |
 | `Authorization code could not be recorded` | Error | The server could not track a new code for single use, so it issued none. The application receives `server_error`. The message names the causes. |
 | `Token request rejected` | Warning | The application's `client_id` or `client_secret` is wrong at the token endpoint. |
 | `Authorization code refused` | Warning | The token request carried a code that this server process does not hold as outstanding: the code was already exchanged, or an earlier run or another process issued it. The application receives `invalid_grant`. The message names the client, the caller's address and the subject the code was issued for. |
@@ -112,8 +112,7 @@ suffix differs from the realm is matched by `sAMAccountName` under the configure
 **The person signs in, but the application gets `server_error`.**
 Find `Error building authorization claims` and read the exception. The browser proved who the
 person is, and the server's own directory read failed: a wrong server or port, an untrusted
-certificate, a wrong bind password, or a `Groups` pattern that is not a valid regular expression.
-A local Windows account involves no directory read.
+certificate or a wrong bind password. A local Windows account involves no directory read.
 
 **Expected roles are missing.**
 Check in this order:
