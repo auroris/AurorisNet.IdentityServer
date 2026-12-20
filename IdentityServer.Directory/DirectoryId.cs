@@ -28,8 +28,10 @@ internal enum DirectoryIdKind
 /// <param name="Domain">The domain part of an account name.</param>
 internal readonly record struct DirectoryId(DirectoryIdKind Kind, string Value, string? Domain = null)
 {
-    private static readonly Regex SidPattern = new(
-        @"^S-1-\d{1,15}(-\d{1,10}){1,15}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // ASCII digits only, and the end of the text itself: \d also matches digits of other scripts,
+    // and $ also matches before a final line feed.
+    internal static readonly Regex SidPattern = new(
+        @"^S-1-[0-9]{1,15}(-[0-9]{1,10}){1,15}\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // A SID's identifier authority is 48 bits; each sub-authority is 32.
     private const ulong MaxAuthority = 0xFFFFFFFFFFFF;

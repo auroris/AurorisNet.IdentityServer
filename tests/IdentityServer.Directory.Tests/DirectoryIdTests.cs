@@ -89,6 +89,9 @@ public class DirectoryIdTests
     [InlineData(@"A\B/C")]
     [InlineData("A/B/C")]
     [InlineData("S-1-5-21-x")]
+    [InlineData("S-1-5-21-\u0661\u0662\u0663-1")]
+    [InlineData("S-1-5-21-\uff11-1")]
+    [InlineData("S-1-5-21-1\n-2")]
     [InlineData("*")]
     public void Malformed_IsRefused(string value)
     {
@@ -106,6 +109,28 @@ public class DirectoryIdTests
         Assert.True(DirectoryId.TryParse(longest, allowAccountName: true, out _));
         Assert.False(DirectoryId.TryParse(longest + "j", allowAccountName: true, out _));
         Assert.Throws<DirectoryQueryException>(() => DirectoryId.Parse(longest + "j", allowAccountName: true));
+    }
+
+    [Theory]
+    [InlineData("S-1-5-21-1-2-3-1001\n")]
+    [InlineData("S-1-5-21-1-2-3-1001\r\n")]
+    [InlineData("S-1-5-21-\u0661\u0662\u0663-1001")]
+    [InlineData("S-1-\u0665-21-1001")]
+    [InlineData("S-1-5-21-\uff11\uff12-1001")]
+    [InlineData(" S-1-5-21-1001")]
+    public void SidPattern_TakesAsciiDigitsToTheEndOfTheText(string value)
+    {
+        // Digits of another script are not SID digits, and a line feed after the last number is not part of a SID.
+        Assert.DoesNotMatch(DirectoryId.SidPattern, value);
+        Assert.Matches(DirectoryId.SidPattern, "S-1-5-21-1-2-3-1001");
+    }
+
+    [Fact]
+    public void Sid_WithSurroundingWhiteSpace_IsTheSameSid()
+    {
+        Platform.SkipUnlessWindows();
+        // An id is trimmed before it is read, as an account name is, so the line feed never reaches the pattern.
+        Assert.Equal("S-1-5-21-1-2-3-1001", DirectoryId.Parse(" S-1-5-21-1-2-3-1001\n", allowAccountName: false).Value);
     }
 
     [Theory]
