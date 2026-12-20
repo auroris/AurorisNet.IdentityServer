@@ -62,7 +62,7 @@ dotnet run --project IdentityServer.csproj --no-launch-profile -- --urls http://
 | `Authentication:Mode` | `Auto` | `Negotiate`, `Kerberos`, or `ProxyKerberos`. |
 | `Directory` | `Auto` | Directory provider (`Windows` on domain-joined Windows, else LDAP for AD/Samba AD/FreeIPA). |
 
-Replace the demonstration values (`optional`, `localhost`, `oidcdebugger.com`) in `appsettings.json` before deploying.
+Replace the demonstration values (`optional`, `localhost`) in `appsettings.json` before deploying.
 
 ## Documentation
 

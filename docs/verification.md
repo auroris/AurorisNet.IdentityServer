@@ -27,9 +27,9 @@ authentication.
 authorization request and shows what comes back. **The result, with the person's claims, goes to
 that external site.** Use a test account and only the scopes you need.
 
-The repository's `appsettings.json` registers a client named `optional` and allows
-`https://oidcdebugger.com` as a callback host. On a real deployment, add those two entries for
-the test and remove them afterwards.
+The repository's `appsettings.json` registers a client named `optional` and allows callbacks
+to `localhost` only. For the test, add `https://oidcdebugger.com` to `Hosts` and, on a real
+deployment, the client to `Clients`, restart, and remove them afterwards.
 
 Fill in the form:
 
@@ -142,7 +142,7 @@ once for each directory provider you deploy.
 
 The HTTPS profiles use the ASP.NET Core development certificate: run
 `dotnet dev-certs https --trust` once. The IIS Express profile turns on Windows and anonymous
-authentication and opens an implicit-flow request to oidcdebugger.com.
+authentication and opens the discovery document.
 
 To sign in from a command line on Windows, use `Invoke-WebRequest -UseDefaultCredentials` or a
 `curl` build with SPNEGO support.

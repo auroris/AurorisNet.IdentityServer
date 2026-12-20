@@ -46,7 +46,7 @@ Grant the access to the pool identity, which is `IIS AppPool\IdentityServer` for
 ## Settings
 
 Replace the published `appsettings.json`, which holds the repository's demonstration settings: a
-client named `optional` and the callback host `oidcdebugger.com`. This example is complete for a
+client named `optional` and callback hosts on `localhost`. This example is complete for a
 server at `https://identity.example.com` and an application at `https://app.example.com`:
 
 ```json
