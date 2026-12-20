@@ -111,9 +111,10 @@ public class DirectoryIdTests
     [Theory]
     [InlineData("S-1-5-21-4294967296")]
     [InlineData("S-1-5-21-9999999999-1-2-1001")]
-    public void Sid_WithASubAuthorityNoSidCanHold_IsRefused(string value)
+    [InlineData("S-1-281474976710656-1")]
+    public void Sid_WithANumberNoSidCanHold_IsRefused(string value)
     {
-        Platform.SkipUnlessWindows();
+        // Windows would read the number as another one, and the lookup would search for a SID the caller did not name.
         Assert.False(DirectoryId.TryParse(value, allowAccountName: true, out _));
         Assert.Throws<DirectoryQueryException>(() => DirectoryId.Parse(value, allowAccountName: true));
     }

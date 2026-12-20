@@ -435,6 +435,14 @@ public sealed class SignInTestController : ControllerBase
     public IActionResult Protected() => Ok();
     [AllowAnonymous, HttpGet("/test/public")]
     public IActionResult Public() => Ok();
+}
+
+/// <summary>
+/// A page rather than an API endpoint: the cookie scheme answers an API endpoint with a bare 401,
+/// and sends only the visitor of a page to its sign-in address.
+/// </summary>
+public sealed class OwnSchemeTestController : ControllerBase
+{
     [Authorize(AuthenticationSchemes = CookieAuthenticationDefaults.AuthenticationScheme), HttpGet("/test/own-scheme")]
     public IActionResult OwnScheme() => Ok();
 }

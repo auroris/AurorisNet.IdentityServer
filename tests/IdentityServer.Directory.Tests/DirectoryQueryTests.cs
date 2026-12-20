@@ -184,6 +184,11 @@ public class DirectoryQueryTests
     [InlineData("CN=jsmith,OU=People,OU=ACCOUNTS,DC=example,DC=com", "EXAMPLE")]
     [InlineData("CN=jsmith,CN=Users", null)]
     [InlineData(null, null)]
+    // A comma the directory escaped is part of a name, not the start of a component.
+    [InlineData(@"CN=Smith\, DC=other,OU=People,DC=example,DC=com", "EXAMPLE")]
+    [InlineData(@"CN=Smith\,DC=other\,DC=third,DC=example,DC=com", "EXAMPLE")]
+    [InlineData(@"CN=Backslash\\,DC=example,DC=com", "EXAMPLE")]
+    [InlineData(@"CN=jsmith,OU=People, DC=example ,DC=com", "EXAMPLE")]
     public void DomainLabel_IsTheFirstDcComponent(string? distinguishedName, string? expected)
     {
         Assert.Equal(expected, DirectoryQuery.DomainLabel(distinguishedName));
