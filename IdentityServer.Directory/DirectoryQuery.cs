@@ -191,12 +191,18 @@ public static class DirectoryQuery
     internal static string? DomainLabel(string? distinguishedName)
     {
         if (string.IsNullOrEmpty(distinguishedName)) return null;
-        foreach (string component in distinguishedName.Split(','))
+        int start = 0;
+        int index = 0;
+        while (true)
         {
-            string part = component.Trim();
+            // A backslash escapes the character after it, so an escaped comma stays inside its component.
+            while (index < distinguishedName.Length && distinguishedName[index] != ',')
+                index += distinguishedName[index] == '\\' ? 2 : 1;
+            string part = distinguishedName[start..Math.Min(index, distinguishedName.Length)].Trim();
             if (part.StartsWith("DC=", StringComparison.OrdinalIgnoreCase) && part.Length > 3)
                 return part[3..].ToUpperInvariant();
+            if (index >= distinguishedName.Length) return null;
+            start = ++index;
         }
-        return null;
     }
 }
