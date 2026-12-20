@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Security.Principal;
 using System.Text.RegularExpressions;
 using ActiveDirectory;
@@ -30,6 +31,9 @@ internal readonly record struct DirectoryId(DirectoryIdKind Kind, string Value, 
     private static readonly Regex SidPattern = new(
         @"^S-1-\d{1,15}(-\d{1,10}){1,15}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    // A SID's identifier authority is 48 bits; each sub-authority is 32.
+    private const ulong MaxAuthority = 0xFFFFFFFFFFFF;
+
     /// <summary>Parses an identifier, refusing anything that is not one of the accepted forms.</summary>
     /// <param name="id">The identifier the caller sent.</param>
     /// <param name="allowAccountName">Accept <c>DOMAIN\user</c> (people only).</param>
@@ -58,6 +62,17 @@ internal readonly record struct DirectoryId(DirectoryIdKind Kind, string Value, 
 
         if (SidPattern.IsMatch(value))
         {
+            // Windows accepts a number too large for its field and reads it as another one, so the
+            // text would select a different SID from the one it spells.
+            string[] numbers = value.Split('-');
+            if (!ulong.TryParse(numbers[2], NumberStyles.None, CultureInfo.InvariantCulture, out ulong authority) || authority > MaxAuthority)
+                return false;
+            for (int index = 3; index < numbers.Length; index++)
+            {
+                if (!uint.TryParse(numbers[index], NumberStyles.None, CultureInfo.InvariantCulture, out _))
+                    return false;
+            }
+
             try
             {
                 result = new DirectoryId(DirectoryIdKind.Sid, new SecurityIdentifier("S" + value[1..]).Value);
