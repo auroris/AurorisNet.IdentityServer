@@ -266,6 +266,44 @@ public sealed class HostTests
         Assert.False(refused.Headers.Contains("Access-Control-Allow-Origin"));
     }
 
+    [Theory]
+    [InlineData("https://spa.example/")]
+    [InlineData("https://spa.example/app/signin-oidc")]
+    [InlineData("HTTPS://SPA.example:443")]
+    public async Task Cors_UsesTheOriginOfAHostsEntry(string entry)
+    {
+        // A Hosts entry may be written as an address with a trailing slash or a path, which the redirect
+        // check accepts. A browser's Origin header has neither, and never names the default port.
+        using var host = new IdentityServerFactory("https://base.example/", "base-client", new Dictionary<string, string?>
+        {
+            ["IdentityServer:Hosts:1"] = entry,
+            ["IdentityServer:Hosts:2"] = "https://port.example:8443/",
+        });
+        using HttpClient client = host.CreateClient();
+
+        Assert.Equal("https://spa.example", await AllowedOrigin(client, "https://spa.example"));
+        Assert.Equal("https://base.example", await AllowedOrigin(client, "https://base.example"));
+        Assert.Equal("https://port.example:8443", await AllowedOrigin(client, "https://port.example:8443"));
+
+        // The origin is the whole of scheme, host and port: no other port, scheme or host is admitted.
+        Assert.Null(await AllowedOrigin(client, "https://port.example"));
+        Assert.Null(await AllowedOrigin(client, "https://spa.example:8443"));
+        Assert.Null(await AllowedOrigin(client, "http://spa.example"));
+        Assert.Null(await AllowedOrigin(client, "https://spa.example.evil.example"));
+    }
+
+    [Fact]
+    public void CorsOrigins_AreTheOriginsOfHostsEntries_AndNothingElse()
+    {
+        // An entry the redirect check cannot use ("*", a bare host name, another scheme) opens nothing to browsers either.
+        Assert.Equal(["https://app.example", "http://localhost", "https://port.example:8443", "http://[::1]:5000"],
+            IdentityServerExtensions.CorsOrigins(
+            [
+                "https://app.example/", " http://localhost/signin-oidc ", "https://PORT.example:8443", "http://[::1]:5000/",
+                "*", "app.example", "ftp://files.example", "https://app.example",
+            ]));
+    }
+
     [Fact]
     public async Task RouteNamingItsOwnScheme_GetsThatSchemesChallenge_NotNegotiate()
     {
@@ -302,6 +340,16 @@ public sealed class HostTests
             parameters["code_challenge_method"] = "S256";
         }
         return QueryHelpers.AddQueryString("/connect/authorize", parameters);
+    }
+
+    /// <summary>The origin a cross-origin read of the discovery document is granted, or null when it is granted none.</summary>
+    private static async Task<string?> AllowedOrigin(HttpClient client, string origin)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/.well-known/openid-configuration");
+        request.Headers.Add("Origin", origin);
+        using HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return response.Headers.TryGetValues("Access-Control-Allow-Origin", out IEnumerable<string>? origins) ? Assert.Single(origins) : null;
     }
 
     private static async Task AssertAuthorization(HttpClient client, string clientId, string redirectUri, HttpStatusCode expected)

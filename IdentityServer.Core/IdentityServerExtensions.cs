@@ -8,6 +8,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace IdentityServer;
@@ -118,10 +119,25 @@ public static class IdentityServerExtensions
         // endpoints must stay reachable without a Windows challenge. Our middleware then protects
         // application routes, and UseAuthorization enforces their access policies.
         app.UseRouting();
-        app.UseCors(builder => builder.WithOrigins(hosts).AllowAnyMethod().AllowAnyHeader());
+        app.UseCors(builder => builder.WithOrigins(CorsOrigins(hosts)).AllowAnyMethod().AllowAnyHeader());
         app.UseAuthentication();
         app.UseMiddleware<Authentication>();
         app.UseAuthorization();
         return app;
     }
+
+    /// <summary>
+    /// The origins of the <c>IdentityServer:Hosts</c> entries. A browser names its origin as scheme,
+    /// host and port, with no path or trailing slash and without a default port, so an entry written
+    /// as an address is reduced to that form. An entry that is not an http or https address has no
+    /// origin, and the redirect check ignores it too.
+    /// </summary>
+    internal static string[] CorsOrigins(IEnumerable<string> hosts) => hosts
+        .Select(host => Uri.TryCreate(host.Trim(), UriKind.Absolute, out Uri? uri)
+            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+                ? uri.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped)
+                : null)
+        .OfType<string>()
+        .Distinct(StringComparer.Ordinal)
+        .ToArray();
 }
