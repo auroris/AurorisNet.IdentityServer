@@ -7,6 +7,10 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    # A hijacked release is usually found within days, so a new version waits for a week before its pull request. GitHub
+    # exempts security updates from the wait.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 10
     groups:
       # OpenIddict is the primary dependency; its three packages move together and get
@@ -53,6 +57,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     groups:
       github-actions:
         patterns:
