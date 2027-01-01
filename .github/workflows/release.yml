@@ -135,14 +135,15 @@ jobs:
           compression-level: 0
           retention-days: 7
 
-  release:
-    name: Pack and publish
+  # Runs the code of the repository and its dependencies, so it can only read the repository.
+  pack:
+    name: Pack
     needs: [version, build]
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    permissions:
-      contents: write
-      id-token: write
+    outputs:
+      versions: ${{ needs.version.outputs.version }}
+      checksums: ${{ steps.files.outputs.checksums }}
     env:
       RELEASE_VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -182,12 +183,34 @@ jobs:
           rm *.nupkg *.snupkg
           cat SHA256SUMS.txt
 
+      - name: Hand the packages over to the publish job
+        id: files
+        uses: auroris/AurorisNet.Build/actions/hand-over@main
+        with:
+          files: |
+            artifacts/packages/*.nupkg
+            artifacts/packages/*.snupkg
+            artifacts/archives/IdentityServer-*
+            artifacts/archives/SHA256SUMS.txt
+
+  # Holds the rights to publish. So it runs only the shared publishing steps, on the files that the pack job handed over,
+  # and none of the code of the repository or its dependencies. A dry run ends before it, with those files as an artifact
+  # of the run.
+  publish:
+    name: Publish
+    needs: pack
+    if: ${{ !cancelled() && needs.pack.result == 'success' && !inputs.dry-run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
       - name: Publish
         uses: auroris/AurorisNet.Build/actions/publish@main
         with:
-          versions: ${{ needs.version.outputs.version }}
-          assets: |
-            artifacts/archives/IdentityServer-*
-            artifacts/archives/SHA256SUMS.txt
-          dry-run: ${{ inputs.dry-run }}
+          versions: ${{ needs.pack.outputs.versions }}
+          checksums: ${{ needs.pack.outputs.checksums }}
+          attest: 'true'
           notes: ${{ inputs.notes }}
