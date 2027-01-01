@@ -199,6 +199,10 @@ becomes one `role` claim when the application requests the `roles` scope.
 - An empty list issues no roles. The startup log says so.
 - An entry that is not a regular expression stops the server at startup with a message that
   names `IdentityServer:Groups` and quotes the entry.
+- The pattern sees the common name alone, and two groups in different containers can share one.
+  Where other people can create groups elsewhere in the directory, set
+  `IdentityServer:Directory:GroupBaseDn` to the container that holds the application's groups,
+  for example `OU=App Groups,DC=example,DC=com`. Groups outside it are ignored.
 - Keep the patterns narrow. A person in hundreds of matching groups gets hundreds of role claims
   and a large token. The log warns when a person's role names exceed 4,096 characters.
 

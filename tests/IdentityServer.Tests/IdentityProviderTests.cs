@@ -200,6 +200,51 @@ public sealed class IdentityProviderTests
     }
 
     [Theory]
+    [InlineData("CN=Readers,OU=App,OU=Groups,DC=example,DC=com", "OU=Groups,DC=example,DC=com", true)]
+    [InlineData("cn=Readers, ou=groups , dc=EXAMPLE,dc=com", "OU=Groups,DC=example, DC=com", true)]
+    [InlineData("CN=Readers,OU=Other,DC=example,DC=com", "OU=Groups,DC=example,DC=com", false)]
+    [InlineData("CN=Readers\\,OU=Groups,DC=example,DC=com", "OU=Groups,DC=example,DC=com", false)]
+    [InlineData("CN=Readers,OU=My Groups,DC=example,DC=com", "Groups,DC=example,DC=com", false)]
+    [InlineData("OU=Groups,DC=example,DC=com", "OU=Groups,DC=example,DC=com", false)]
+    [InlineData("CN=Readers,DC=example,DC=com", "", false)]
+    [InlineData(null, "DC=com", false)]
+    public void IsBelow_ComparesWholePartsOfTheName(string? entry, string container, bool below)
+        => Assert.Equal(below, LdapHelper.IsBelow(entry, container));
+
+    [Fact]
+    public void WindowsDirectory_AcceptsAGroupContainer_AndNoOtherLdapSetting()
+    {
+        const string key = "IdentityServer:Directory:GroupBaseDn";
+        Assert.Equal("", IdentityProviderOptions.Read(Configuration(), isWindows: true).GroupBaseDn);
+        var options = IdentityProviderOptions.Read(Configuration((key, " OU=Groups,DC=example,DC=com ")), isWindows: true);
+        Assert.Equal(DirectoryProvider.Windows, options.Provider);
+        Assert.Equal("OU=Groups,DC=example,DC=com", options.GroupBaseDn);
+        foreach (string invalid in new[] { " ", "Groups" })
+            Assert.Contains(key, Assert.Throws<InvalidOperationException>(() => IdentityProviderOptions.Read(Configuration((key, invalid)), isWindows: true)).Message);
+        Assert.Throws<InvalidOperationException>(() => IdentityProviderOptions.Read(
+            Configuration((key, "DC=com"), ("IdentityServer:Directory:UserBaseDn", "DC=com")), isWindows: true));
+    }
+
+    [Fact]
+    public void WindowsUserProfileProvider_CountsOnlyGroupsBelowTheConfiguredContainer()
+    {
+        if (!OperatingSystem.IsWindows()) Assert.Skip("Windows provider requires Windows.");
+        const string sid = "S-1-5-21-10-20-30-1001";
+        ADUser Resolve(string resolvedSid, string account)
+        {
+            var user = new ADUser();
+            user.SetCachedProperty(ADProperties.ObjectSid, LdapUserProfileProvider.SidFromString(sid));
+            user.SetCachedProperty(ADProperties.User.SamAccountName, "alice");
+            user.SetCachedProperty(ADProperties.MemberOf,
+                "CN=App Editors,OU=Groups,DC=example,DC=com", "CN=App Owners,OU=Elsewhere,DC=example,DC=com");
+            return user;
+        }
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new(ClaimTypes.Name, "EXAMPLE\\alice"), new(ClaimTypes.PrimarySid, sid)], "Kerberos"));
+        Assert.Equal(["App Editors"], new WindowsUserProfileProvider(Resolve, "ou=groups,dc=example,dc=com").GetProfile(principal, true).Groups);
+        Assert.Equal(["App Editors", "App Owners"], new WindowsUserProfileProvider(Resolve).GetProfile(principal, true).Groups);
+    }
+
+    [Theory]
     [InlineData("\\alice")]
     [InlineData("DOMAIN\\")]
     [InlineData("DOM1\\DOM2\\alice")]

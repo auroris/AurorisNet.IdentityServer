@@ -324,7 +324,7 @@ namespace IdentityServer
                 var identityOptions = provider.GetRequiredService<IdentityProviderOptions>();
                 if (identityOptions.Provider != DirectoryProvider.Windows)
                     return new LdapUserProfileProvider(identityOptions);
-                if (OperatingSystem.IsWindows()) return new WindowsUserProfileProvider();
+                if (OperatingSystem.IsWindows()) return new WindowsUserProfileProvider(identityOptions.GroupBaseDn);
                 throw new PlatformNotSupportedException("The Windows directory provider requires Windows.");
             });
             // Each host owns its configuration and cached group patterns. There is no process-global

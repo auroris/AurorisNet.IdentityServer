@@ -57,9 +57,12 @@ internal sealed class IdentityProviderOptions
                 throw new InvalidOperationException("ProxyKerberos requires an explicit LDAP directory provider (ActiveDirectory, SambaAd or FreeIpa); forwarded principals have no Windows token/SID claims.");
             if (!windows)
                 throw new InvalidOperationException("The Windows directory provider requires Windows. Configure IdentityServer:Directory for ActiveDirectory, SambaAd or FreeIpa on Linux.");
-            if (directory.GetChildren().Any(section => !section.Key.Equals("Provider", StringComparison.OrdinalIgnoreCase)))
+            if (directory.GetChildren().Any(section => !section.Key.Equals("Provider", StringComparison.OrdinalIgnoreCase)
+                && !section.Key.Equals("GroupBaseDn", StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidOperationException("The Windows directory provider uses the process account and automatic domain discovery. Remove LDAP settings or select ActiveDirectory, SambaAd or FreeIpa.");
-            return new() { Provider = provider, Authentication = authentication };
+            if (Setting("GroupBaseDn") is { } container && !container.Contains('='))
+                throw new InvalidOperationException("IdentityServer:Directory:GroupBaseDn must be a distinguished name, for example OU=Groups,DC=example,DC=com.");
+            return new() { Provider = provider, Authentication = authentication, GroupBaseDn = Setting("GroupBaseDn") ?? "" };
         }
 
         if (!Uri.TryCreate(server, UriKind.Absolute, out var uri) ||

@@ -36,6 +36,44 @@ namespace ActiveDirectory
         }
 
         /// <summary>
+        /// Whether an entry lies below a container, comparing the two distinguished names part by part without
+        /// regard to case or to spaces around the commas. An escaped comma does not end a part.
+        /// </summary>
+        /// <param name="distinguishedName">The entry's distinguished name.</param>
+        /// <param name="containerName">The container's distinguished name.</param>
+        public static bool IsBelow(string? distinguishedName, string containerName)
+        {
+            List<string> entry = Parts(distinguishedName), container = Parts(containerName);
+            if (container.Count == 0 || entry.Count <= container.Count) return false;
+            for (int i = 1; i <= container.Count; i++)
+                if (!entry[^i].Equals(container[^i], StringComparison.OrdinalIgnoreCase)) return false;
+            return true;
+        }
+
+        private static List<string> Parts(string? distinguishedName)
+        {
+            var parts = new List<string>();
+            int start = 0;
+            for (int i = 0; i < (distinguishedName?.Length ?? 0); i++)
+            {
+                if (distinguishedName![i] == '\\') i++;
+                else if (distinguishedName[i] == ',')
+                {
+                    parts.Add(Part(distinguishedName[start..i]));
+                    start = i + 1;
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(distinguishedName)) parts.Add(Part(distinguishedName[start..]));
+            return parts;
+
+            static string Part(string text)
+            {
+                int equals = text.IndexOf('=');
+                return equals < 0 ? text.Trim() : text[..equals].Trim() + "=" + text[(equals + 1)..].Trim();
+            }
+        }
+
+        /// <summary>
         /// Extracts and unescapes the common name (<c>CN=...</c>) from ONLY the first RDN component
         /// of an RFC 4514 distinguished name (e.g. <c>CN=Smith\, John,CN=Users,DC=example,DC=com</c>
         /// returns <c>Smith, John</c>). Returns <c>null</c> when the first RDN is not a <c>CN</c>

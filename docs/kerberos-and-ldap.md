@@ -74,7 +74,7 @@ Supply the password in the environment variable `IdentityServer__Directory__Bind
 | `Realm` | Required | The Kerberos realm whose users may sign in, such as `EXAMPLE.COM`. The server refuses a principal from another realm before it contacts the directory. |
 | `BaseDn` | Required | The directory suffix searched for users and groups. The server does not follow referrals. |
 | `UserBaseDn` | `BaseDn`. For FreeIPA, `cn=users,cn=accounts,<BaseDn>`. | Narrows the user search. |
-| `GroupBaseDn` | `BaseDn`. For FreeIPA, `cn=groups,cn=accounts,<BaseDn>`. | Narrows the group search. |
+| `GroupBaseDn` | `BaseDn`. For FreeIPA, `cn=groups,cn=accounts,<BaseDn>`. | Narrows the group search. The `Windows` provider takes this setting too, and then counts only groups below that container. |
 | `NetbiosDomain` | none | Active Directory and Samba only. The short domain name, such as `EXAMPLE`. With it, the server resolves an `EXAMPLE\user` identity that carries no SID, and writes the account-name claim as `EXAMPLE\user`. |
 | `BindDn`, `BindPassword` | none | Set both to read as a dedicated account, or neither to use the process's own Kerberos credentials. `BindDn` is a distinguished name or, for Active Directory and Samba, a user principal name. |
 | `TimeoutSeconds` | `10` | The timeout of each LDAP request, from 1 to 120. |

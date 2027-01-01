@@ -37,12 +37,15 @@ internal sealed class DirectoryIdentityException(string message) : InvalidOperat
 internal sealed class WindowsUserProfileProvider : IUserProfileProvider
 {
     private readonly Func<string, string, ADUser> _resolveUser;
+    private readonly string _groupBaseDn;
 
-    public WindowsUserProfileProvider() : this(null) { }
+    /// <param name="groupBaseDn">The container a group must lie below to count, or empty for groups anywhere.</param>
+    public WindowsUserProfileProvider(string groupBaseDn = "") : this(null, groupBaseDn) { }
 
-    internal WindowsUserProfileProvider(Func<string, string, ADUser>? resolveUser)
+    internal WindowsUserProfileProvider(Func<string, string, ADUser>? resolveUser, string groupBaseDn = "")
     {
         _resolveUser = resolveUser ?? ResolveActiveDirectoryUser;
+        _groupBaseDn = groupBaseDn;
     }
 
     public UserProfile GetProfile(ClaimsPrincipal principal, bool includeGroups)
@@ -85,9 +88,13 @@ internal sealed class WindowsUserProfileProvider : IUserProfileProvider
             GivenName = user.GivenName,
             Surname = user.Surname,
             TelephoneNumber = user.TelephoneNumber,
-            Groups = includeGroups ? user.GroupsCommonName : Array.Empty<string>()
+            Groups = includeGroups ? GroupNames(user) : Array.Empty<string>()
         };
     }
+
+    private IReadOnlyList<string> GroupNames(ADUser user) => _groupBaseDn.Length == 0
+        ? user.GroupsCommonName
+        : [.. user.Groups.Where(group => LdapHelper.IsBelow(group, _groupBaseDn)).Select(LdapHelper.ExtractCommonName).OfType<string>()];
 
     private static string ExtractUserName(string account)
     {
