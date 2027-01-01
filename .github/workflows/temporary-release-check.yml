@@ -1,0 +1,194 @@
+name: Temporary release check
+
+# Packs as release.yml does and checks the files in a second job, without publishing. Removed before this branch lands.
+on:
+  push:
+    branches: [release-jobs-check]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: temporary-release-check
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  version:
+    name: Choose the version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Choose the version
+        id: version
+        uses: auroris/AurorisNet.Build/actions/version@review-fixes
+        with:
+          version: ${{ '' }}
+          bump: ${{ 'patch' }}
+          dry-run: ${{ true }}
+
+  # The server reads the directory through different libraries on each system, so each archive is tested and built on
+  # its own system. Tests that need a live directory run on a developer's machine.
+  build:
+    name: Test and build (${{ matrix.runtime }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            runtime: win-x64
+          - os: ubuntu-latest
+            runtime: linux-x64
+    env:
+      RELEASE_VERSION: ${{ needs.version.outputs.version }}
+      RELEASE_RUNTIME: ${{ matrix.runtime }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Test
+        if: ${{ false }}
+        run: dotnet test IdentityServer.sln --configuration Release --filter 'Category!=LiveDirectory'
+
+      - name: Publish the self-contained application
+        run: >-
+          dotnet publish IdentityServer.csproj
+          --configuration Release
+          --runtime "$env:RELEASE_RUNTIME"
+          --self-contained true
+          --output artifacts/publish
+          -p:Version="$env:RELEASE_VERSION"
+          -p:ContinuousIntegrationBuild=true
+
+      - name: Include the documentation and deployment templates
+        run: |
+          Copy-Item -Path README.md, LICENSE -Destination artifacts/publish
+          Copy-Item -Path docs, deploy -Destination artifacts/publish -Recurse
+
+      - name: Archive for Windows
+        if: runner.os == 'Windows'
+        run: |
+          New-Item -ItemType Directory -Path artifacts/archives -Force | Out-Null
+          Compress-Archive -Path artifacts/publish/* -DestinationPath "artifacts/archives/IdentityServer-$env:RELEASE_VERSION-$env:RELEASE_RUNTIME.zip"
+
+      # tar keeps the executable permission, which a zip archive would drop.
+      - name: Archive for Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p artifacts/archives
+          chmod +x artifacts/publish/IdentityServer
+          tar -czf "artifacts/archives/IdentityServer-${RELEASE_VERSION}-${RELEASE_RUNTIME}.tar.gz" -C artifacts/publish .
+
+      - name: Pass the archive to the release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-${{ matrix.runtime }}
+          path: artifacts/archives/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  # Runs the code of the repository and its dependencies, so it can only read the repository.
+  pack:
+    name: Pack
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      versions: ${{ needs.version.outputs.version }}
+      checksums: ${{ steps.files.outputs.checksums }}
+    env:
+      RELEASE_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      # AurorisNet.IdentityServer and AurorisNet.IdentityServer.Directory depend on AurorisNet.ActiveDirectory at this
+      # version, so the three are packed and published together.
+      - name: Pack
+        run: |
+          foreach ($project in 'ActiveDirectory/ActiveDirectory.csproj', 'IdentityServer.Core/IdentityServer.Core.csproj', 'IdentityServer.Directory/IdentityServer.Directory.csproj') {
+            dotnet pack $project --configuration Release --output artifacts/packages "-p:Version=$env:RELEASE_VERSION" -p:ContinuousIntegrationBuild=true
+            if ($LASTEXITCODE -ne 0) { throw "Could not pack $project." }
+          }
+
+      - name: Fetch the archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: archive-*
+          path: artifacts/archives
+          merge-multiple: true
+
+      - name: Write the checksums
+        shell: bash
+        run: |
+          cp artifacts/packages/*.nupkg artifacts/packages/*.snupkg artifacts/archives/
+          cd artifacts/archives
+          test -s "IdentityServer-${RELEASE_VERSION}-win-x64.zip"
+          test -s "IdentityServer-${RELEASE_VERSION}-linux-x64.tar.gz"
+          sha256sum IdentityServer-* *.nupkg *.snupkg > SHA256SUMS.txt
+          rm *.nupkg *.snupkg
+          cat SHA256SUMS.txt
+
+      - name: Hand the packages over to the publish job
+        id: files
+        uses: auroris/AurorisNet.Build/actions/hand-over@review-fixes
+        with:
+          files: |
+            artifacts/packages/*.nupkg
+            artifacts/packages/*.snupkg
+            artifacts/archives/IdentityServer-*
+            artifacts/archives/SHA256SUMS.txt
+
+  check:
+    needs: pack
+    if: ${{ !cancelled() && needs.pack.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: auroris/AurorisNet.Build
+          ref: review-fixes
+          path: build
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-${{ github.run_id }}
+          path: artifacts/packages
+      - env:
+          CHECKSUMS: ${{ needs.pack.outputs.checksums }}
+          VERSIONS: ${{ needs.pack.outputs.versions }}
+          NOTES: ${{ needs.pack.outputs.notes }}
+        run: |
+          ./build/scripts/Test-ReleaseFiles.ps1 -Folder artifacts/packages -Checksums $env:CHECKSUMS
+          "Versions: $env:VERSIONS"
+          "Notes: $env:NOTES"
+          $env:GITHUB_REPOSITORY = 'example/example'
+          $assets = @(Get-ChildItem artifacts/packages -File | Where-Object Extension -NotIn '.nupkg', '.snupkg' | ForEach-Object FullName)
+          ./build/scripts/Publish-GitHubRelease.ps1 -Versions $env:VERSIONS -Packages artifacts/packages -Assets ($assets -join "`n") -Notes $env:NOTES -DryRun
