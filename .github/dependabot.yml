@@ -1,5 +1,4 @@
-# Dependabot opens the pull requests that .github/workflows/ci.yml tests and merges. An update of a shipped package then
-# goes out in the next weekly release, as docs/releasing.md in auroris/AurorisNet.Build describes.
+# Dependabot opens the pull requests that .github/workflows/ci.yml tests and merges.
 version: 2
 updates:
   - package-ecosystem: nuget
