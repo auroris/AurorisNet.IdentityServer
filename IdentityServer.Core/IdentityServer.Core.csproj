@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <Nullable>enable</Nullable>
     <RootNamespace>IdentityServer</RootNamespace>
     <IsPackable>true</IsPackable>
@@ -20,7 +20,9 @@
 
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.Negotiate" Version="10.0.16" />
+    <!-- Each major of this package targets only the .NET of the same number. -->
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.Negotiate" Version="10.0.16" Condition="'$(TargetFramework)' == 'net10.0'" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.Negotiate" Version="11.0.1" Condition="'$(TargetFramework)' == 'net11.0'" />
     <PackageReference Include="OpenIddict.Server.AspNetCore" Version="7.10.1" />
     <PackageReference Include="OpenIddict.Validation.AspNetCore" Version="7.10.1" />
     <PackageReference Include="OpenIddict.Validation.ServerIntegration" Version="7.10.1" />
@@ -38,7 +40,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="IdentityServer.Tests" />
     <!-- Ship this project's NuGet-specific README, separate from the repository overview. -->
-    <None Update="README.md" Pack="true" PackagePath="/" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
     <None Include="../docs/images/icon-identityserver.png" Pack="true" PackagePath="/icon.png" Visible="false" />
   </ItemGroup>
 </Project>

@@ -1,6 +1,6 @@
 # AurorisNet.IdentityServer.Directory
 
-Active Directory people and group lookup for .NET 10 (Windows only)—for address books, people pickers, and account lookups. Automatically installs `AurorisNet.ActiveDirectory`; does not require `AurorisNet.IdentityServer` or ASP.NET Core.
+Active Directory people and group lookup for .NET 10 and .NET 11 (Windows only)—for address books, people pickers, and account lookups. Automatically installs `AurorisNet.ActiveDirectory`; does not require `AurorisNet.IdentityServer` or ASP.NET Core.
 
 ## Install
 

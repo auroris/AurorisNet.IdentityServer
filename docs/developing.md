@@ -1,6 +1,6 @@
 # Developing
 
-Requires the .NET 10 SDK on Windows or Linux.
+Requires the .NET 11 SDK on Windows or Linux, and the .NET 10 runtime. The packages target both, and the tests run on both. The standalone server targets .NET 10.
 
 ```powershell
 dotnet build IdentityServer.sln --configuration Release

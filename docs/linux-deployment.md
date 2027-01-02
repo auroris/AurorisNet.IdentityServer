@@ -72,8 +72,8 @@ enter yours.
 
 The service templates run `/usr/bin/dotnet`. Change `ExecStart` when `dotnet` is installed
 somewhere else, or when you deploy a
-[self-contained release archive](releasing.md#run-a-self-contained-archive). On a build machine,
-install the SDK with `sudo apt-get install dotnet-sdk-10.0`. For another Ubuntu release, follow
+[self-contained release archive](releasing.md#run-a-self-contained-archive). A build machine
+needs the .NET 11 SDK, which Ubuntu 24.04's own packages don't include. Follow
 [Microsoft's Ubuntu instructions](https://learn.microsoft.com/en-us/dotnet/core/install/linux-ubuntu-install),
 and for another distribution the
 [Linux instructions](https://learn.microsoft.com/en-us/dotnet/core/install/linux).

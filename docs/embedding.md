@@ -14,7 +14,7 @@ The standalone `IdentityServer` project is a host of a few lines over `IdentityS
 
 ## Reference the core
 
-Add the package to a .NET 10 ASP.NET Core application:
+Add the package to a .NET 10 or .NET 11 ASP.NET Core application:
 
 ```shell
 dotnet add package AurorisNet.IdentityServer

@@ -19,7 +19,7 @@ register a service principal name.
 
 ## Publish the application
 
-On a machine with the .NET 10 SDK, from the root of the repository:
+On a machine with the .NET 11 SDK, from the root of the repository:
 
 ```powershell
 dotnet publish IdentityServer.csproj -c Release -o artifacts/publish

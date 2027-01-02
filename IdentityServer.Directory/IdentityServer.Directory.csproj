@@ -7,7 +7,7 @@
     rules through IDirectoryUserFilter.
   -->
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <Nullable>enable</Nullable>
     <AssemblyName>IdentityServer.Directory</AssemblyName>
     <RootNamespace>IdentityServer.Directory</RootNamespace>
@@ -38,7 +38,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="IdentityServer.Directory.Tests" />
     <!-- Ship this project's NuGet-specific README, separate from the repository overview. -->
-    <None Update="README.md" Pack="true" PackagePath="/" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
     <None Include="../docs/images/icon-directory.png" Pack="true" PackagePath="/icon.png" Visible="false" />
   </ItemGroup>
 

@@ -1,9 +1,10 @@
 # IdentityServer
 
-OpenID Connect server for Active Directory, Samba AD, and FreeIPA using Windows/Kerberos integrated authentication, built on ASP.NET Core 10 and OpenIddict. *(Not affiliated with Duende IdentityServer.)*
+OpenID Connect server for Active Directory, Samba AD, and FreeIPA using Windows/Kerberos integrated authentication, built on ASP.NET Core and OpenIddict. *(Not affiliated with Duende IdentityServer.)*
 
 ![MIT license](https://raw.githubusercontent.com/auroris/AurorisNet.Build/main/badges/license-mit.svg)
 ![.NET 10](https://raw.githubusercontent.com/auroris/AurorisNet.Build/main/badges/dotnet-10.svg)
+![.NET 11](https://raw.githubusercontent.com/auroris/AurorisNet.Build/main/badges/dotnet-11.svg)
 ![Windows and IIS](https://raw.githubusercontent.com/auroris/AurorisNet.Build/main/badges/windows-iis.svg)
 ![Linux](https://raw.githubusercontent.com/auroris/AurorisNet.Build/main/badges/linux.svg)
 ![Directories: Active Directory, Samba AD, FreeIPA](https://raw.githubusercontent.com/auroris/AurorisNet.Build/main/badges/directories.svg)
@@ -44,7 +45,7 @@ dotnet run --project IdentityServer.csproj --no-launch-profile -- --urls http://
 
 | Package | What it adds |
 |---|---|
-| `AurorisNet.IdentityServer` | Embeddable OIDC server and directory providers for ASP.NET Core 10 (Windows & Linux). |
+| `AurorisNet.IdentityServer` | Embeddable OIDC server and directory providers for ASP.NET Core 10 and 11 (Windows & Linux). |
 | `AurorisNet.IdentityServer.Directory` | Active Directory people and group lookup for address books and pickers (Windows only). |
 | `AurorisNet.ActiveDirectory` | `System.DirectoryServices` wrappers for AD users, groups, computers, and printers (Windows only). |
 

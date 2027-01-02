@@ -1,6 +1,6 @@
 # AurorisNet.ActiveDirectory
 
-Windows-only .NET 10 wrappers over `System.DirectoryServices` (`ADUser`, `ADGroup`, `ADComputer`, `ADPrinter`, `DirectorySearch`) in the `ActiveDirectory` namespace. Installed automatically by `AurorisNet.IdentityServer` and `AurorisNet.IdentityServer.Directory`.
+Windows-only .NET 10 and .NET 11 wrappers over `System.DirectoryServices` (`ADUser`, `ADGroup`, `ADComputer`, `ADPrinter`, `DirectorySearch`) in the `ActiveDirectory` namespace. Installed automatically by `AurorisNet.IdentityServer` and `AurorisNet.IdentityServer.Directory`.
 
 ## Install
 

@@ -1,6 +1,6 @@
 # AurorisNet.IdentityServer
 
-Embeddable OpenID Connect server for ASP.NET Core 10 backed by Active Directory, Samba AD, or FreeIPA (built on [OpenIddict](https://documentation.openiddict.com/)). Runs on Windows and Linux.
+Embeddable OpenID Connect server for ASP.NET Core 10 and 11 backed by Active Directory, Samba AD, or FreeIPA (built on [OpenIddict](https://documentation.openiddict.com/)). Runs on Windows and Linux.
 
 Adds discovery, JWKS, authorization, and token endpoints using Negotiate, IIS Windows Authentication, or Kerberos reverse-proxy auth (no refresh tokens). Pulls in `AurorisNet.ActiveDirectory` automatically.
 
